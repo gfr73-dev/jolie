@@ -371,6 +371,8 @@
 
 <script>
 const associatedRows = new Map();
+const associatedPageSize = 10;
+let associatedCurrentPage = 1;
 document.getElementById('requestForm').addEventListener('submit', function () {
   const selected = [...document.querySelectorAll('input[name="associated_accounts"]:checked')]
     .map(input => associatedRows.get(input.value)).filter(Boolean);
@@ -385,7 +387,7 @@ document.getElementById('associatedLookup').addEventListener('click', async () =
   if (!response.ok || !result.ok) { alert(result.message || 'Falha na consulta.'); return; }
   const target = document.getElementById('associatedResults');
   if (!result.rows.length) { target.textContent = 'Sem contas encontradas.'; return; }
-  target.innerHTML = '<table class="table table-sm"><thead><tr><th>Escolher</th><th>BICCPTCLI</th><th>BICVCLI</th><th>SERVICE_RC</th><th>SERVICEB2C</th><th>BICACT</th><th>SERV_FRIO</th></tr></thead><tbody></tbody></table>';
+  target.innerHTML = '<table class="table table-sm"><thead><tr><th>Escolher</th><th>BICCPTCLI</th><th>BICVCLI</th><th>SERVICE_RC</th><th>SERVICEB2C</th><th>BICACT</th><th>SERV_FRIO</th></tr></thead><tbody></tbody></table><nav class="d-flex align-items-center gap-2 mt-2" aria-label="Paginação das contas associadas"><button type="button" class="btn btn-sm btn-outline-secondary" id="associatedPrevious">Anterior</button><span id="associatedPageStatus" class="small text-muted" aria-live="polite"></span><button type="button" class="btn btn-sm btn-outline-secondary" id="associatedNext">Seguinte</button></nav>';
   const tbody = target.querySelector('tbody');
   result.rows.forEach(row => {
     associatedRows.set(String(row.BICCPTCLI), row);
@@ -395,6 +397,22 @@ document.getElementById('associatedLookup').addEventListener('click', async () =
     ['BICCPTCLI','BICVCLI','SERVICE_RC','SERVICEB2C','BICACT','SERV_FRIO'].forEach(key => { const cell=document.createElement('td'); cell.textContent=row[key] ?? ''; tr.append(cell); });
     tbody.append(tr);
   });
+  const rows = [...tbody.rows];
+  const pageCount = Math.ceil(rows.length / associatedPageSize);
+  const previous = target.querySelector('#associatedPrevious');
+  const next = target.querySelector('#associatedNext');
+  const status = target.querySelector('#associatedPageStatus');
+  const renderPage = () => {
+    const start = (associatedCurrentPage - 1) * associatedPageSize;
+    rows.forEach((row, index) => { row.hidden = index < start || index >= start + associatedPageSize; });
+    status.textContent = `Página ${associatedCurrentPage} de ${pageCount} (${rows.length} contas)`;
+    previous.disabled = associatedCurrentPage === 1;
+    next.disabled = associatedCurrentPage === pageCount;
+  };
+  previous.addEventListener('click', () => { if (associatedCurrentPage > 1) { associatedCurrentPage--; renderPage(); } });
+  next.addEventListener('click', () => { if (associatedCurrentPage < pageCount) { associatedCurrentPage++; renderPage(); } });
+  associatedCurrentPage = 1;
+  renderPage();
 });
 </script>
 

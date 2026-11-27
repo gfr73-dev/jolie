@@ -63,6 +63,8 @@ def deliver_user_password(user, password, action):
             f"A sua palavra-passe de acesso ao JOLIE foi definida pelo administrador.\n\n"
             f"Utilizador: {user.username}\n"
             f"Palavra-passe: {password}\n\n"
+            "Aceda ao JOLIE através do endereço:\n"
+            "http://dpdlrsls081/jolie/login\n\n"
             "Por segurança, altere a palavra-passe depois de iniciar sessão.",
         )
     except Exception:
