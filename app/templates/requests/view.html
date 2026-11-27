@@ -29,9 +29,9 @@
           <dd class="col-sm-9">
             {% if g.user.is_admin %}
             <div class="row g-2">
-              <div class="col-md-4"><input class="form-control form-control-sm" name="contact" value="{{ req.contact }}" aria-label="Contacto" required></div>
-              <div class="col-md-4"><input class="form-control form-control-sm" name="phn" type="tel" value="{{ req.phn }}" aria-label="Telefone" required></div>
-              <div class="col-md-4"><input class="form-control form-control-sm" name="email" type="email" value="{{ req.email or '' }}" aria-label="Email"></div>
+              <div class="col-md-4"><label class="form-label small mb-1" for="edit-contact">Nome</label><input id="edit-contact" class="form-control form-control-sm" name="contact" value="{{ req.contact }}" required></div>
+              <div class="col-md-4"><label class="form-label small mb-1" for="edit-phone">Telefone</label><input id="edit-phone" class="form-control form-control-sm" name="phn" type="tel" value="{{ req.phn }}" required></div>
+              <div class="col-md-4"><label class="form-label small mb-1" for="edit-email">Email</label><input id="edit-email" class="form-control form-control-sm" name="email" type="email" value="{{ req.email or '' }}"></div>
             </div>
             {% else %}{{ req.contact }} | {{ req.phn }} | {{ req.email or '' }}{% endif %}
           </dd>
@@ -39,11 +39,20 @@
           <dt class="col-sm-3">Gestor</dt>
           <dd class="col-sm-9">
             {% if g.user.is_admin %}
+            {% set manager_match = namespace(found=false, email_found=false) %}
+            {% for manager in account_managers %}
+              {% if manager.account_manager_email == req.account_manager_email %}{% set manager_match.email_found = true %}{% endif %}
+            {% endfor %}
             <select class="form-select form-select-sm" name="account_manager_id" aria-label="Gestor de conta" required>
               <option value="">Escolha o Gestor</option>
               {% for manager in account_managers %}
-              <option value="{{ manager.id }}" {% if manager.account_manager_email == req.account_manager_email %}selected{% endif %}>{{ manager.account_manager }}</option>
+              {% set manager_selected = manager.account_manager_email == req.account_manager_email or (not manager_match.email_found and not manager_match.found and manager.account_manager == req.account_manager) %}
+              {% if manager_selected %}
+                {% set manager_match.found = true %}
+              {% endif %}
+              <option value="{{ manager.id }}" {% if manager_selected %}selected{% endif %}>{{ manager.account_manager }}</option>
               {% endfor %}
+              {% if not manager_match.found %}<option value="__current__" selected>{{ req.account_manager }} (atual)</option>{% endif %}
             </select>
             {% else %}{{ req.account_manager }} <> {{ req.account_manager_email or '' }}{% endif %}
           </dd>
@@ -51,11 +60,20 @@
           <dt class="col-sm-3">Técnico IT</dt>
           <dd class="col-sm-9">
             {% if g.user.is_admin %}
+            {% set tech_match = namespace(found=false, email_found=false) %}
+            {% for tech in techs %}
+              {% if tech.tech_user_email == req.account_it_email %}{% set tech_match.email_found = true %}{% endif %}
+            {% endfor %}
             <select class="form-select form-select-sm" name="account_it_id" aria-label="Técnico IT" required>
               <option value="">Escolha Técnico</option>
               {% for tech in techs %}
-              <option value="{{ tech.id }}" {% if tech.tech_user_name == req.account_it and tech.tech_user_email == req.account_it_email %}selected{% endif %}>{{ tech.tech_user_name }}</option>
+              {% set tech_selected = tech.tech_user_email == req.account_it_email or (not tech_match.email_found and not tech_match.found and tech.tech_user_name == req.account_it) %}
+              {% if tech_selected %}
+                {% set tech_match.found = true %}
+              {% endif %}
+              <option value="{{ tech.id }}" {% if tech_selected %}selected{% endif %}>{{ tech.tech_user_name }}</option>
               {% endfor %}
+              {% if not tech_match.found %}<option value="__current__" selected>{{ req.account_it }} (atual)</option>{% endif %}
             </select>
             {% else %}{{ req.account_it }} {{ req.account_it_email or '' }}{% endif %}
           </dd>
@@ -65,15 +83,21 @@
             {% if g.user.is_admin %}
             <div class="row g-2 align-items-center">
               <div class="col-md-7">
+                {% set installation_match = namespace(found=false) %}
                 <select class="form-select form-select-sm" name="installation_type_id" aria-label="Tipo de instalação e impressora" required>
                   <option value="">Tipo de Impressora</option>
                   {% for installation_type in installation_types %}
+                  {% if installation_type.printer_type == req.printer_requested and installation_type.installation_type == req.install_type %}
+                    {% set installation_match.found = true %}
+                  {% endif %}
                   <option value="{{ installation_type.id }}" {% if installation_type.printer_type == req.printer_requested and installation_type.installation_type == req.install_type %}selected{% endif %}>{{ installation_type.label }}{% if installation_type.requires_validation %} | requer validação{% endif %}</option>
                   {% endfor %}
+                  {% if not installation_match.found %}<option value="__current__" selected>{{ req.install_type }} - {{ req.printer_requested }} (atual)</option>{% endif %}
                 </select>
               </div>
               <div class="col-md-5">
                 <select class="form-select form-select-sm" name="printer_requested_qty" aria-label="Quantidade solicitada" required>
+                  {% if req.printer_requested_qty|string not in quantities %}<option value="{{ req.printer_requested_qty }}" selected>{{ req.printer_requested_qty }} (atual)</option>{% endif %}
                   {% for quantity in quantities %}
                   <option value="{{ quantity }}" {% if quantity == req.printer_requested_qty|string %}selected{% endif %}>{{ quantity }}</option>
                   {% endfor %}
@@ -101,6 +125,20 @@
           <dd class="col-sm-9">{{ req.obs_migracao or '' }}</dd>
         </dl>
         {% if g.user.is_admin %}<button class="btn btn-primary btn-sm mt-3" type="submit">Guardar dados do pedido</button></form>{% endif %}
+      </div>
+    </div>
+    <div class="card shadow-sm mt-3">
+      <div class="card-header fw-semibold">Contas associadas ({{ associated_accounts|length }})</div>
+      <div class="card-body">
+        {% if g.user.is_admin %}<form id="associatedAccountsForm" method="post" action="{{ url_for('requests.update_associated_accounts', request_id=req.id) }}"><input type="hidden" name="associated_account_data" id="associatedAccountData" value="[]">{% endif %}
+        {% if g.user.is_admin %}
+          <div class="input-group mb-3"><input id="associatedPrefix" class="form-control" maxlength="6" inputmode="numeric" placeholder="Prefixo de conta (6 dígitos)"><button class="btn btn-outline-primary" type="button" id="associatedLookup">Pesquisar contas</button></div>
+          <div id="associatedResults" class="table-responsive mb-3"></div>
+        {% endif %}
+        <div id="associatedSelected">
+          {% if associated_accounts %}<div class="table-responsive"><table class="table table-sm table-striped"><thead><tr>{% if g.user.is_admin %}<th>Manter</th>{% endif %}<th>BICCPTCLI</th><th>BICVCLI</th><th>SERVICE_RC</th><th>SERVICEB2C</th><th>BICACT</th><th>SERV_FRIO</th></tr></thead><tbody>{% for account in associated_accounts %}<tr>{% if g.user.is_admin %}<td><input class="form-check-input" type="checkbox" name="keep_accounts" value="{{ account.BICCPTCLI }}" checked data-bicvcli="{{ account.BICVCLI or '' }}" data-service-rc="{{ account.SERVICE_RC or '' }}" data-serviceb2c="{{ account.SERVICEB2C or '' }}" data-bicact="{{ account.BICACT or '' }}" data-serv-frio="{{ account.SERV_FRIO or '' }}" aria-label="Manter {{ account.BICCPTCLI }}"></td>{% endif %}<td class="font-monospace">{{ account.BICCPTCLI }}</td><td>{{ account.BICVCLI or '' }}</td><td>{{ account.SERVICE_RC or '' }}</td><td>{{ account.SERVICEB2C or '' }}</td><td>{{ account.BICACT or '' }}</td><td>{{ account.SERV_FRIO or '' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="text-muted">Nenhuma conta associada.</p>{% endif %}
+        </div>
+        {% if g.user.is_admin %}<button class="btn btn-primary btn-sm" type="submit">Guardar contas associadas</button></form>{% endif %}
       </div>
     </div>
   </div>
@@ -214,4 +252,45 @@
     {% endif %}
   </div>
 </div>
+
+{% if g.user.is_admin %}
+<script>
+document.getElementById('associatedLookup').addEventListener('click', async () => {
+  const prefix = document.getElementById('associatedPrefix').value.trim();
+  if (!/^\d{6}$/.test(prefix)) { alert('Introduza exatamente 6 dígitos.'); return; }
+  const body = new FormData(); body.append('account_prefix', prefix);
+  const response = await fetch("{{ url_for('requests.lookup_associated') }}", {method: 'POST', body});
+  const result = await response.json();
+  if (!response.ok || !result.ok) { alert(result.message || 'Falha na consulta.'); return; }
+  const target = document.getElementById('associatedResults');
+  if (!result.rows.length) { target.textContent = 'Sem contas encontradas.'; return; }
+  target.innerHTML = '<table class="table table-sm"><thead><tr><th>Escolher</th><th>BICCPTCLI</th><th>BICVCLI</th><th>SERVICE_RC</th><th>SERVICEB2C</th><th>BICACT</th><th>SERV_FRIO</th></tr></thead><tbody></tbody></table>';
+  const tbody = target.querySelector('tbody');
+  result.rows.forEach(row => {
+    const account = String(row.BICCPTCLI ?? '');
+    if ([...document.querySelectorAll('input[name="keep_accounts"]')].some(input => input.value === account)) return;
+    const tr = document.createElement('tr');
+    const check = document.createElement('input'); check.type='checkbox'; check.name='keep_accounts'; check.value=account;
+    check.dataset.bicvcli = row.BICVCLI ?? ''; check.dataset.serviceRc = row.SERVICE_RC ?? '';
+    check.dataset.serviceb2c = row.SERVICEB2C ?? ''; check.dataset.bicact = row.BICACT ?? '';
+    check.dataset.servFrio = row.SERV_FRIO ?? '';
+    const td = document.createElement('td'); td.append(check); tr.append(td);
+    ['BICCPTCLI','BICVCLI','SERVICE_RC','SERVICEB2C','BICACT','SERV_FRIO'].forEach(key => { const cell=document.createElement('td'); cell.textContent=row[key] ?? ''; tr.append(cell); });
+    tbody.append(tr);
+  });
+});
+const associatedForm = document.getElementById('associatedAccountsForm');
+associatedForm.addEventListener('submit', () => {
+  const selected = [...associatedForm.querySelectorAll('input[name="keep_accounts"]:checked')].map(input => ({
+    BICCPTCLI: input.value,
+    BICVCLI: input.dataset.bicvcli || null,
+    SERVICE_RC: input.dataset.serviceRc || null,
+    SERVICEB2C: input.dataset.serviceb2c || null,
+    BICACT: input.dataset.bicact || null,
+    SERV_FRIO: input.dataset.servFrio || null,
+  }));
+  document.getElementById('associatedAccountData').value = JSON.stringify(selected);
+});
+</script>
+{% endif %}
 {% endblock %}

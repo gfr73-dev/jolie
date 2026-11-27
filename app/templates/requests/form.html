@@ -7,6 +7,7 @@
 <h1 class="h3 mb-3">Novo Pedido</h1>
 
 <form method="post" id="requestForm" class="needs-validation">
+  <input type="hidden" name="associated_account_data" id="associatedAccountData" value="[]">
 
   <div class="card mb-3">
     <div class="card-header fw-semibold">Conta e dados AS400</div>
@@ -124,6 +125,14 @@
         >
       </div>
 
+    </div>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-header fw-semibold">Contas associadas (opcional)</div>
+    <div class="card-body">
+      <div class="input-group mb-2"><input id="associatedPrefix" class="form-control" maxlength="6" inputmode="numeric" placeholder="Prefixo de conta (6 dígitos)"><button class="btn btn-outline-primary" type="button" id="associatedLookup">Pesquisar contas</button></div>
+      <div id="associatedResults" class="table-responsive"></div>
     </div>
   </div>
 
@@ -359,5 +368,34 @@
   </script>
 
 </form>
+
+<script>
+const associatedRows = new Map();
+document.getElementById('requestForm').addEventListener('submit', function () {
+  const selected = [...document.querySelectorAll('input[name="associated_accounts"]:checked')]
+    .map(input => associatedRows.get(input.value)).filter(Boolean);
+  document.getElementById('associatedAccountData').value = JSON.stringify(selected);
+});
+document.getElementById('associatedLookup').addEventListener('click', async () => {
+  const prefix = document.getElementById('associatedPrefix').value.trim();
+  if (!/^\d{6}$/.test(prefix)) { alert('Introduza exatamente 6 dígitos.'); return; }
+  const body = new FormData(); body.append('account_prefix', prefix);
+  const response = await fetch("{{ url_for('requests.lookup_associated') }}", {method: 'POST', body});
+  const result = await response.json();
+  if (!response.ok || !result.ok) { alert(result.message || 'Falha na consulta.'); return; }
+  const target = document.getElementById('associatedResults');
+  if (!result.rows.length) { target.textContent = 'Sem contas encontradas.'; return; }
+  target.innerHTML = '<table class="table table-sm"><thead><tr><th>Escolher</th><th>BICCPTCLI</th><th>BICVCLI</th><th>SERVICE_RC</th><th>SERVICEB2C</th><th>BICACT</th><th>SERV_FRIO</th></tr></thead><tbody></tbody></table>';
+  const tbody = target.querySelector('tbody');
+  result.rows.forEach(row => {
+    associatedRows.set(String(row.BICCPTCLI), row);
+    const tr = document.createElement('tr');
+    const check = document.createElement('input'); check.type='checkbox'; check.name='associated_accounts'; check.value=row.BICCPTCLI;
+    const td = document.createElement('td'); td.append(check); tr.append(td);
+    ['BICCPTCLI','BICVCLI','SERVICE_RC','SERVICEB2C','BICACT','SERV_FRIO'].forEach(key => { const cell=document.createElement('td'); cell.textContent=row[key] ?? ''; tr.append(cell); });
+    tbody.append(tr);
+  });
+});
+</script>
 
 {% endblock %}

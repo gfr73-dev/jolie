@@ -163,6 +163,20 @@ class RegisterRequest(db.Model):
         return "Pendente"
 
 
+class AssociatedAccount(db.Model):
+    __tablename__ = "register_request_accounts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    docuid = db.Column(db.String(64), nullable=False, index=True)
+    BICCPTCLI = db.Column(db.String(8), nullable=False)
+    BICVCLI = db.Column(db.Numeric(5, 0), nullable=True)
+    SERVICE_RC = db.Column(db.String(20), nullable=True)
+    SERVICEB2C = db.Column(db.String(20), nullable=True)
+    BICACT = db.Column(db.String(3), nullable=True)
+    SERV_FRIO = db.Column(db.String(20), nullable=True)
+    __table_args__ = (db.UniqueConstraint("docuid", "BICCPTCLI", name="uq_request_associated_account"),)
+
+
 class RegisterRequestHistory(db.Model):
     """Archived requests, with the same columns and constraints as register_request."""
 

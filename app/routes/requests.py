@@ -1,5 +1,6 @@
 import re
 import uuid
+import json
 from html import escape
 from datetime import datetime
 from flask import (
@@ -23,9 +24,10 @@ from app.models import (
     RegisterItTech,
     AccountManager,
     RegisterRequestHistory,
+    AssociatedAccount,
 )
 from app.services.session import login_required
-from app.services.as400 import lookup_account
+from app.services.as400 import lookup_account, lookup_associated_accounts
 from app.services.mail import send_mail, send_html_mail
 from app.services.normalizers import (
     parse_date,
@@ -38,6 +40,7 @@ from app.services.normalizers import (
 
 requests_bp = Blueprint("requests", __name__)
 ACCOUNT_RE = re.compile(r"^\d{8}$")
+ASSOCIATED_ACCOUNT_RE = re.compile(r"^\d{8}$")
 STATUS_AWAITING_PRINTER_PICKUP = "AGUARDA RECOLHA IMPRESSORA"
 STATUS_PRINTER_COLLECTED = "IMPRESSORA RECOLHIDA"
 
@@ -48,6 +51,45 @@ def can_register(user):
 STATUS_AWAITING_PRINTER_VALIDATION = "Aguarda Validação Impressora"
 STATUS_PRINTER_VALIDATED = "IMPRESSORA VALIDADA"
 STATUS_PRINTER_NOT_VALIDATED = "IMPRESSORA NÃO VALIDADA"
+ASSOCIATED_FIELDS = ("BICCPTCLI", "BICVCLI", "SERVICE_RC", "SERVICEB2C", "BICACT", "SERV_FRIO")
+
+
+def associated_row_payload():
+    """Read selected BIC3TAB row details posted by the account picker."""
+    try:
+        rows = json.loads(request.form.get("associated_account_data", "[]"))
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(rows, list):
+        return {}
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        account = str(row.get("BICCPTCLI", "")).strip()
+        if not ASSOCIATED_ACCOUNT_RE.fullmatch(account):
+            continue
+        clean = {field: (str(row[field]).strip()[:20] if row.get(field) is not None else None)
+                 for field in ASSOCIATED_FIELDS if field in row}
+        clean["BICCPTCLI"] = account
+        try:
+            clean["BICVCLI"] = int(clean["BICVCLI"]) if clean.get("BICVCLI") else None
+        except (TypeError, ValueError):
+            clean["BICVCLI"] = None
+        result[account] = clean
+    return result
+
+
+def save_associated_accounts(docuid, selected, posted_rows=None, existing_rows=None):
+    posted_rows = posted_rows or {}
+    existing_rows = existing_rows or {}
+    for account in selected:
+        row = posted_rows.get(account) or existing_rows.get(account) or {"BICCPTCLI": account}
+        db.session.add(AssociatedAccount(
+            docuid=docuid,
+            BICCPTCLI=account,
+            **{field: row.get(field) for field in ASSOCIATED_FIELDS if field != "BICCPTCLI"},
+        ))
 
 
 def ensure_status_exists(status_name):
@@ -159,6 +201,22 @@ def lookup():
     if not data:
         return jsonify({"ok": False, "message": "Conta não encontrada no AS400."}), 404
     return jsonify({"ok": True, "data": data})
+
+
+@requests_bp.post("/requests/associated-accounts/lookup")
+@login_required
+def lookup_associated():
+    if not can_register(g.user):
+        return jsonify({"ok": False, "message": "Sem permissões."}), 403
+    prefix = request.form.get("account_prefix", "").strip()
+    if not re.fullmatch(r"\d{6}", prefix):
+        return jsonify({"ok": False, "message": "Introduza uma conta com 6 dígitos."}), 400
+    try:
+        rows = lookup_associated_accounts(prefix)
+    except Exception:
+        current_app.logger.exception("AS400 associated account lookup failed")
+        return jsonify({"ok": False, "message": "Falha na consulta ao AS400."}), 502
+    return jsonify({"ok": True, "rows": rows})
 
 
 @requests_bp.route("/requests/new", methods=["GET", "POST"])
@@ -273,6 +331,11 @@ def create_request():
 
         try:
             db.session.add(req)
+            selected_accounts = list(dict.fromkeys(
+                value.strip() for value in request.form.getlist("associated_accounts")
+                if ASSOCIATED_ACCOUNT_RE.fullmatch(value.strip())
+            ))
+            save_associated_accounts(req.docuid, selected_accounts, associated_row_payload())
             if req.requires_printer_validation:
                 set_request_status(req, STATUS_AWAITING_PRINTER_VALIDATION)
             db.session.commit()
@@ -310,6 +373,7 @@ def create_request():
 def view_request(request_id):
     req = RegisterRequest.query.get_or_404(request_id)
     catalogs = get_catalogs()
+    associated_accounts = AssociatedAccount.query.filter_by(docuid=req.docuid).order_by(AssociatedAccount.BICCPTCLI).all()
     if request.method == "POST":
         if g.user.is_admin:
             new_status = request.form.get("status", req.status).strip()
@@ -338,7 +402,32 @@ def view_request(request_id):
         db.session.commit()
         flash("Pedido atualizado.", "success")
         return redirect(url_for("requests.view_request", request_id=req.id))
-    return render_template("requests/view.html", req=req, **catalogs)
+    return render_template("requests/view.html", req=req, associated_accounts=associated_accounts, **catalogs)
+
+
+@requests_bp.post("/requests/<int:request_id>/associated-accounts")
+@login_required
+def update_associated_accounts(request_id):
+    if not g.user.is_admin:
+        flash("Apenas administradores podem editar as contas associadas.", "danger")
+        return redirect(url_for("requests.view_request", request_id=request_id))
+    req = RegisterRequest.query.get_or_404(request_id)
+    selected = list(dict.fromkeys(
+        value.strip() for value in request.form.getlist("keep_accounts")
+        if ASSOCIATED_ACCOUNT_RE.fullmatch(value.strip())
+    ))
+    posted_rows = associated_row_payload()
+    selected.extend(account for account in posted_rows if account not in selected)
+    selected = list(dict.fromkeys(selected))
+    existing_rows = {
+        row.BICCPTCLI: {field: getattr(row, field) for field in ASSOCIATED_FIELDS}
+        for row in AssociatedAccount.query.filter_by(docuid=req.docuid).all()
+    }
+    AssociatedAccount.query.filter_by(docuid=req.docuid).delete(synchronize_session=False)
+    save_associated_accounts(req.docuid, selected, posted_rows, existing_rows)
+    db.session.commit()
+    flash("Contas associadas atualizadas.", "success")
+    return redirect(url_for("requests.view_request", request_id=req.id))
 
 
 @requests_bp.post("/requests/<int:request_id>/details")
@@ -349,23 +438,31 @@ def update_request_details(request_id):
         return redirect(url_for("requests.view_request", request_id=request_id))
 
     req = RegisterRequest.query.get_or_404(request_id)
-    manager = AccountManager.query.get(request.form.get("account_manager_id"))
-    tech = selected_tech(request.form.get("account_it_id"))
-    installation_type = InstallationType.query.get(
-        request.form.get("installation_type_id")
+    manager_id = request.form.get("account_manager_id")
+    tech_id = request.form.get("account_it_id")
+    installation_type_id = request.form.get("installation_type_id")
+    keep_current_manager = manager_id == "__current__"
+    keep_current_tech = tech_id == "__current__"
+    keep_current_installation = installation_type_id == "__current__"
+    manager = AccountManager.query.get(manager_id) if not keep_current_manager else None
+    tech = selected_tech(tech_id) if not keep_current_tech else None
+    installation_type = (
+        InstallationType.query.get(installation_type_id)
+        if not keep_current_installation
+        else None
     )
     contact = request.form.get("contact", "").strip()
     phn = request.form.get("phn", "").strip()
     email = request.form.get("email", "").strip().lower()
     quantity = request.form.get("printer_requested_qty", "").strip()
 
-    if not manager or not manager.active:
+    if not keep_current_manager and (not manager or not manager.active):
         flash("Selecione um gestor de conta ativo.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
-    if not tech:
+    if not keep_current_tech and not tech:
         flash("Selecione um técnico IT.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
-    if not installation_type:
+    if not keep_current_installation and not installation_type:
         flash("Selecione o tipo de instalação e impressora.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
     if not all((contact, phn)):
@@ -377,18 +474,24 @@ def update_request_details(request_id):
     if email and "@" not in email:
         flash("Indique um endereço de email válido.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
-    if quantity not in get_catalogs()["quantities"]:
+    if (
+        quantity not in get_catalogs()["quantities"]
+        and quantity != str(req.printer_requested_qty)
+    ):
         flash("Selecione uma quantidade entre 1 e 20.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
 
-    req.account_manager = manager.account_manager
-    req.account_manager_email = manager.account_manager_email
-    req.account_dir_reg = manager.account_manager_dir_reg_email
-    req.account_it = tech.tech_user_name
-    req.account_it_email = tech.tech_user_email
-    req.install_type = installation_type.installation_type
-    req.printer_install_type = installation_type.installation_type
-    req.printer_requested = installation_type.printer_type
+    if manager:
+        req.account_manager = manager.account_manager
+        req.account_manager_email = manager.account_manager_email
+        req.account_dir_reg = manager.account_manager_dir_reg_email
+    if tech:
+        req.account_it = tech.tech_user_name
+        req.account_it_email = tech.tech_user_email
+    if installation_type:
+        req.install_type = installation_type.installation_type
+        req.printer_install_type = installation_type.installation_type
+        req.printer_requested = installation_type.printer_type
     req.printer_requested_qty = quantity
     req.contact = contact
     req.phn = phn
@@ -449,7 +552,11 @@ def validate_printer(request_id):
         send_mail(
             [req.account_it_email],
             f"Impressora validada - Conta {req.account}",
-            f"A impressora da conta {req.account} foi validada.\n\nAbrir pedido:\n{record_url}",
+            "A impressora foi validada.\n\n"
+            f"Conta: {req.account}\n"
+            f"Cliente: {req.name}\n"
+            f"Gestor de Conta: {req.account_manager_email}\n\n"
+            f"Abrir pedido:\n{record_url}",
         )
         flash(
             "Impressora validada. O pedido foi atualizado para IMPRESSORA VALIDADA e o técnico IT foi notificado.",
@@ -457,12 +564,16 @@ def validate_printer(request_id):
         )
     else:
         send_mail(
-            [req.account_it_email, req.account_manager_email],
+            [req.account_it_email, req.account_manager_email, req.account_assist],
             f"Impressora não validada - Conta {req.account}",
-            f"A impressora da conta {req.account} não foi validada.\n\nAbrir pedido:\n{record_url}",
+            "A impressora não foi validada.\n\n"
+            f"Conta: {req.account}\n"
+            f"Cliente: {req.name}\n"
+            f"Gestor de Conta: {req.account_manager_email}\n\n"
+            f"Abrir pedido:\n{record_url}",
         )
         flash(
-            "Impressora marcada como não validada. O pedido foi atualizado para IMPRESSORA NÃO VALIDADA. Técnico IT e gestor de conta foram notificados.",
+            "Impressora marcada como não validada. O pedido foi atualizado para IMPRESSORA NÃO VALIDADA. Técnico IT, gestor de conta e assistente de conta foram notificados.",
             "warning",
         )
     return redirect(url_for("requests.view_request", request_id=req.id))

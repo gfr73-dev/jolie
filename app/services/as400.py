@@ -1,4 +1,37 @@
 from flask import current_app
+import re
+
+
+def lookup_associated_accounts(account_prefix: str) -> list[dict]:
+    """Find all BIC3TAB rows for a six-character account prefix."""
+    if not re.fullmatch(r"\d{6}", account_prefix):
+        raise ValueError("A conta deve ter exatamente 6 dígitos numéricos.")
+    if not current_app.config["AS400_ENABLED"]:
+        return [{
+            "BICCPTCLI": account_prefix + "01", "BICVCLI": 1,
+            "SERVICE_RC": "860", "SERVICEB2C": "B2C", "BICACT": "001",
+            "SERV_FRIO": "N",
+        }]
+
+    import pyodbc
+
+    table = current_app.config["AS400_BIC_TABLE"]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$#@]*(\.[A-Za-z_][A-Za-z0-9_$#@]*)?", table):
+        raise RuntimeError("AS400_BIC_TABLE must be a table name or library.table identifier")
+    conn_str = (
+        f"DSN={current_app.config['AS400_DSN']};"
+        f"UID={current_app.config['AS400_UID']};"
+        f"PWD={current_app.config['AS400_PWD']}"
+    )
+    sql = f"""
+        SELECT BICCPTCLI, BICVCLI, SERVICE_RC, SERVICEB2C, BICACT, SERV_FRIO
+        FROM {table}
+        WHERE BICCPTCLI LIKE ?
+        ORDER BY BICCPTCLI
+    """
+    with pyodbc.connect(conn_str) as conn:
+        rows = conn.cursor().execute(sql, account_prefix + "%").fetchall()
+    return [dict(zip(("BICCPTCLI", "BICVCLI", "SERVICE_RC", "SERVICEB2C", "BICACT", "SERV_FRIO"), row)) for row in rows]
 
 
 def lookup_account(account: str) -> dict:
