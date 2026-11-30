@@ -48,6 +48,14 @@ STATUS_PRINTER_COLLECTED = "IMPRESSORA RECOLHIDA"
 def can_register(user):
     return bool(user and (user.is_can_register or user.is_admin or user.is_master_admin))
 
+
+def can_administer(user):
+    return bool(user and (user.is_admin or user.is_master_admin))
+
+
+def record_is_locked(req, user):
+    return req.status == STATUS_PRINTER_COLLECTED and not user.is_master_admin
+
 STATUS_AWAITING_PRINTER_VALIDATION = "Aguarda Validação Impressora"
 STATUS_PRINTER_VALIDATED = "IMPRESSORA VALIDADA"
 STATUS_PRINTER_NOT_VALIDATED = "IMPRESSORA NÃO VALIDADA"
@@ -69,15 +77,50 @@ def associated_row_payload():
         account = str(row.get("BICCPTCLI", "")).strip()
         if not ASSOCIATED_ACCOUNT_RE.fullmatch(account):
             continue
-        clean = {field: (str(row[field]).strip()[:20] if row.get(field) is not None else None)
+        field_limits = {"SERVICE_RC": 20, "SERVICEB2C": 20, "BICACT": 3, "SERV_FRIO": 20}
+        clean = {field: (str(row[field]).strip()[:field_limits.get(field, 20)] if row.get(field) is not None else None)
                  for field in ASSOCIATED_FIELDS if field in row}
         clean["BICCPTCLI"] = account
         try:
-            clean["BICVCLI"] = int(clean["BICVCLI"]) if clean.get("BICVCLI") else None
+            bicvcli = int(clean["BICVCLI"]) if clean.get("BICVCLI") else None
+            clean["BICVCLI"] = bicvcli if bicvcli is None or abs(bicvcli) <= 99999 else None
         except (TypeError, ValueError):
             clean["BICVCLI"] = None
         result[account] = clean
     return result
+
+
+def associated_account_claims(accounts, exclude_request_id=None):
+    """Return the other request currently owning each associated account."""
+    accounts = list(dict.fromkeys(accounts))
+    if not accounts:
+        return {}
+    associations = (
+        db.session.query(AssociatedAccount.BICCPTCLI, AssociatedAccount.docuid)
+        .filter(AssociatedAccount.BICCPTCLI.in_(accounts))
+        .all()
+    )
+    docuids = list(dict.fromkeys(docuid for _, docuid in associations))
+    if not docuids:
+        return {}
+    query = RegisterRequest.query.filter(RegisterRequest.docuid.in_(docuids))
+    if exclude_request_id is not None:
+        query = query.filter(RegisterRequest.id != exclude_request_id)
+    requests_by_docuid = {
+        req.docuid: req for req in query.order_by(
+            RegisterRequest.creation.desc(), RegisterRequest.id.desc()
+        ).all()
+    }
+    claims = {}
+    for account, docuid in associations:
+        req = requests_by_docuid.get(docuid)
+        if req:
+            claims.setdefault(account, {
+                "account": req.account,
+                "createdby": req.createdby,
+                "creation": req.creation.strftime("%Y-%m-%d %H:%M"),
+            })
+    return claims
 
 
 def save_associated_accounts(docuid, selected, posted_rows=None, existing_rows=None):
@@ -216,6 +259,24 @@ def lookup_associated():
     except Exception:
         current_app.logger.exception("AS400 associated account lookup failed")
         return jsonify({"ok": False, "message": "Falha na consulta ao AS400."}), 502
+    current_request_id = request.form.get("request_id", type=int)
+    if current_request_id and (
+        not can_administer(g.user)
+        or not RegisterRequest.query.filter_by(id=current_request_id).first()
+    ):
+        current_request_id = None
+    try:
+        claims = associated_account_claims(
+            [str(row.get("BICCPTCLI", "")) for row in rows],
+            exclude_request_id=current_request_id,
+        )
+    except Exception:
+        # Keep AS400 lookup usable even if ownership metadata cannot be read.
+        current_app.logger.exception("Failed to load associated-account ownership metadata")
+        db.session.rollback()
+        claims = {}
+    for row in rows:
+        row["associated_request"] = claims.get(str(row.get("BICCPTCLI", "")))
     return jsonify({"ok": True, "rows": rows})
 
 
@@ -281,6 +342,23 @@ def create_request():
                     "requests/form.html", mode="create", req=None, **catalogs
                 )
 
+        selected_accounts = list(dict.fromkeys(
+            value.strip() for value in request.form.getlist("associated_accounts")
+            if ASSOCIATED_ACCOUNT_RE.fullmatch(value.strip())
+        ))
+        claims = associated_account_claims(selected_accounts)
+        if claims:
+            account, owner = next(iter(claims.items()))
+            flash(
+                f"A conta associada {account} já pertence ao pedido da conta "
+                f"{owner['account']} (criado por {owner['createdby']} em {owner['creation']}).",
+                "danger",
+            )
+            return render_template(
+                "requests/form.html", mode="create", req=None,
+                form_data=request.form, **catalogs
+            )
+
         req = RegisterRequest(
             docuid=uuid.uuid4().hex,
             qty=request.form.get("qty", "1"),
@@ -331,10 +409,6 @@ def create_request():
 
         try:
             db.session.add(req)
-            selected_accounts = list(dict.fromkeys(
-                value.strip() for value in request.form.getlist("associated_accounts")
-                if ASSOCIATED_ACCOUNT_RE.fullmatch(value.strip())
-            ))
             save_associated_accounts(req.docuid, selected_accounts, associated_row_payload())
             if req.requires_printer_validation:
                 set_request_status(req, STATUS_AWAITING_PRINTER_VALIDATION)
@@ -344,6 +418,14 @@ def create_request():
             flash("Conta já instalada", "warning")
             return render_template(
                 "requests/form.html", mode="create", req=None, **catalogs
+            )
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception("Failed to save new request with associated accounts")
+            flash("Não foi possível guardar o pedido e as contas associadas.", "danger")
+            return render_template(
+                "requests/form.html", mode="create", req=None,
+                form_data=request.form, **catalogs
             )
 
         record_url = url_for("requests.view_request", request_id=req.id, _external=True)
@@ -360,7 +442,7 @@ def create_request():
         else:
             send_mail(
                 [req.account_it_email],
-                f"Novo pedido de instalação - Conta {req.account}",
+                f"JOLIE: Novo pedido de instalação - Conta {req.account}",
                 f"Foi criado um novo pedido de instalação para a conta {req.account}.\n\nAbrir pedido:\n{record_url}",
             )
         flash("Pedido gravado com sucesso.", "success")
@@ -374,8 +456,11 @@ def view_request(request_id):
     req = RegisterRequest.query.get_or_404(request_id)
     catalogs = get_catalogs()
     associated_accounts = AssociatedAccount.query.filter_by(docuid=req.docuid).order_by(AssociatedAccount.BICCPTCLI).all()
+    associated_claims = associated_account_claims(
+        [row.BICCPTCLI for row in associated_accounts], exclude_request_id=req.id
+    )
     if request.method == "POST":
-        if g.user.is_admin:
+        if can_administer(g.user) and not record_is_locked(req, g.user):
             new_status = request.form.get("status", req.status).strip()
             if new_status:
                 set_request_status(req, new_status)
@@ -402,16 +487,19 @@ def view_request(request_id):
         db.session.commit()
         flash("Pedido atualizado.", "success")
         return redirect(url_for("requests.view_request", request_id=req.id))
-    return render_template("requests/view.html", req=req, associated_accounts=associated_accounts, **catalogs)
+    return render_template(
+        "requests/view.html", req=req, associated_accounts=associated_accounts,
+        associated_claims=associated_claims, **catalogs
+    )
 
 
 @requests_bp.post("/requests/<int:request_id>/associated-accounts")
 @login_required
 def update_associated_accounts(request_id):
-    if not g.user.is_admin:
+    req = RegisterRequest.query.get_or_404(request_id)
+    if not can_administer(g.user) or record_is_locked(req, g.user):
         flash("Apenas administradores podem editar as contas associadas.", "danger")
         return redirect(url_for("requests.view_request", request_id=request_id))
-    req = RegisterRequest.query.get_or_404(request_id)
     selected = list(dict.fromkeys(
         value.strip() for value in request.form.getlist("keep_accounts")
         if ASSOCIATED_ACCOUNT_RE.fullmatch(value.strip())
@@ -419,13 +507,40 @@ def update_associated_accounts(request_id):
     posted_rows = associated_row_payload()
     selected.extend(account for account in posted_rows if account not in selected)
     selected = list(dict.fromkeys(selected))
+    existing_accounts = {
+        row.BICCPTCLI
+        for row in AssociatedAccount.query.filter_by(docuid=req.docuid).all()
+    }
+    claims = {
+        account: owner
+        for account, owner in associated_account_claims(
+            selected, exclude_request_id=req.id
+        ).items()
+        if account not in existing_accounts
+    }
+    if claims:
+        account, owner = next(iter(claims.items()))
+        flash(
+            f"A conta associada {account} já pertence ao pedido da conta "
+            f"{owner['account']} (criado por {owner['createdby']} em {owner['creation']}).",
+            "danger",
+        )
+        return redirect(url_for("requests.view_request", request_id=req.id))
     existing_rows = {
         row.BICCPTCLI: {field: getattr(row, field) for field in ASSOCIATED_FIELDS}
         for row in AssociatedAccount.query.filter_by(docuid=req.docuid).all()
     }
-    AssociatedAccount.query.filter_by(docuid=req.docuid).delete(synchronize_session=False)
-    save_associated_accounts(req.docuid, selected, posted_rows, existing_rows)
-    db.session.commit()
+    try:
+        AssociatedAccount.query.filter_by(docuid=req.docuid).delete(synchronize_session=False)
+        save_associated_accounts(req.docuid, selected, posted_rows, existing_rows)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "Failed to update associated accounts for request %s", req.id
+        )
+        flash("Não foi possível guardar as contas associadas.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
     flash("Contas associadas atualizadas.", "success")
     return redirect(url_for("requests.view_request", request_id=req.id))
 
@@ -433,11 +548,10 @@ def update_associated_accounts(request_id):
 @requests_bp.post("/requests/<int:request_id>/details")
 @login_required
 def update_request_details(request_id):
-    if not g.user.is_admin:
+    req = RegisterRequest.query.get_or_404(request_id)
+    if not can_administer(g.user) or record_is_locked(req, g.user):
         flash("Não tem permissões de administrador.", "danger")
         return redirect(url_for("requests.view_request", request_id=request_id))
-
-    req = RegisterRequest.query.get_or_404(request_id)
     manager_id = request.form.get("account_manager_id")
     tech_id = request.form.get("account_it_id")
     installation_type_id = request.form.get("installation_type_id")
@@ -520,14 +634,14 @@ def validation_queue():
 def validate_printer(request_id):
     req = RegisterRequest.query.get_or_404(request_id)
 
-    if req.is_printer_validated:
+    if req.is_printer_validated and not g.user.is_master_admin:
         flash(
             "A validação da impressora já foi concluída e não pode ser alterada.",
             "warning",
         )
         return redirect(url_for("requests.view_request", request_id=req.id))
 
-    if not (g.user.is_admin or g.user.is_dir_reg):
+    if not (g.user.is_admin or g.user.is_dir_reg or g.user.is_master_admin) or record_is_locked(req, g.user):
         flash("Não tem permissões para alterar a validação de impressora.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
 
@@ -586,6 +700,9 @@ def request_printer_pickup(request_id):
     if not can_register(g.user):
         flash("Sem permissao para solicitar a recolha.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
+    if req.status in (STATUS_AWAITING_PRINTER_PICKUP, STATUS_PRINTER_COLLECTED):
+        flash("A recolha já foi solicitada ou concluída.", "info")
+        return redirect(url_for("requests.view_request", request_id=req.id))
     if request.form.get("confirm") != "yes":
         flash("Recolha nao confirmada.", "info")
         return redirect(url_for("requests.view_request", request_id=req.id))
@@ -610,7 +727,7 @@ def request_printer_pickup(request_id):
         ("Observações", req.obs_migracao),
     ]
     body = (
-        "<html><body><h2>Recolha de impressora</h2><table>"
+        "<html><body><h2>JOLIE : Recolha de impressora</h2><table>"
         + "".join(row(k, v) for k, v in details)
         + "</table><p><a href='"
         + escape(record_url, quote=True)
@@ -619,7 +736,7 @@ def request_printer_pickup(request_id):
     try:
         sent = send_html_mail(
             ["ajuda@dpd.pt"],
-            f"Recolha de impressora {req.account} {req.name or ''}".strip(),
+            f"JOLIE: Recolha de impressora {req.account} {req.name or ''}".strip(),
             body,
             text_body=f"Recolha de impressora\n\nAbrir pedido: {record_url}",
         )
@@ -639,8 +756,10 @@ def request_printer_pickup(request_id):
 @login_required
 def confirm_printer_collected(request_id):
     req = RegisterRequest.query.get_or_404(request_id)
-    if not g.user.is_admin:
+    if not can_administer(g.user) or record_is_locked(req, g.user):
         flash("Apenas administradores podem confirmar a recolha.", "danger")
+    elif req.status != STATUS_AWAITING_PRINTER_PICKUP:
+        flash("A recolha só pode ser confirmada após o pedido de recolha.", "warning")
     elif request.form.get("confirm") != "yes":
         flash("Recolha nao confirmada.", "info")
     else:
@@ -654,7 +773,7 @@ def confirm_printer_collected(request_id):
 @login_required
 def move_to_history(request_id):
     req = RegisterRequest.query.get_or_404(request_id)
-    if not g.user.is_admin:
+    if not can_administer(g.user) or req.status not in (STATUS_AWAITING_PRINTER_PICKUP, STATUS_PRINTER_COLLECTED):
         flash("Nao foi possivel mover o pedido para o historico.", "danger")
         return redirect(url_for("requests.view_request", request_id=request_id))
 
@@ -670,6 +789,9 @@ def move_to_history(request_id):
 
         db.session.add(history)
         db.session.flush()
+        AssociatedAccount.query.filter_by(docuid=req.docuid).delete(
+            synchronize_session=False
+        )
         db.session.delete(req)
         db.session.commit()
     except Exception:

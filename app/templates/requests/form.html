@@ -393,8 +393,11 @@ document.getElementById('associatedLookup').addEventListener('click', async () =
     associatedRows.set(String(row.BICCPTCLI), row);
     const tr = document.createElement('tr');
     const check = document.createElement('input'); check.type='checkbox'; check.name='associated_accounts'; check.value=row.BICCPTCLI;
+    const owner = row.associated_request;
+    const hint = owner ? `Pedido principal: ${owner.account}\nCriado por: ${owner.createdby}\nCriado em: ${owner.creation}` : '';
+    if (owner) { check.disabled = true; check.title = hint; }
     const td = document.createElement('td'); td.append(check); tr.append(td);
-    ['BICCPTCLI','BICVCLI','SERVICE_RC','SERVICEB2C','BICACT','SERV_FRIO'].forEach(key => { const cell=document.createElement('td'); cell.textContent=row[key] ?? ''; tr.append(cell); });
+    ['BICCPTCLI','BICVCLI','SERVICE_RC','SERVICEB2C','BICACT','SERV_FRIO'].forEach(key => { const cell=document.createElement('td'); cell.textContent=row[key] ?? ''; if (key === 'BICCPTCLI' && hint) cell.title = hint; tr.append(cell); });
     tbody.append(tr);
   });
   const rows = [...tbody.rows];
