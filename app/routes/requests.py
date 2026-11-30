@@ -1,11 +1,15 @@
 import re
 import uuid
 import json
+import csv
+import io
 from html import escape
-from datetime import datetime
+from datetime import datetime, timedelta
 from flask import (
     Blueprint,
+    abort,
     render_template,
+    Response,
     request,
     redirect,
     url_for,
@@ -216,6 +220,114 @@ def index():
         search=search,
         status_filter=status_filter,
         statuses=InstallStatus.query.order_by(InstallStatus.id).all(),
+    )
+
+
+@requests_bp.route("/requests/search-export")
+@login_required
+def search_export():
+    if not (g.user.is_admin or g.user.is_can_register):
+        abort(403)
+
+    search = request.args.get("search", "").strip()
+    status_filter = request.args.get("status", "").strip()
+    selected_install_types = [value for value in request.args.getlist("install_type") if value]
+    selected_printers = [value for value in request.args.getlist("printer_requested") if value]
+    manager_filter = request.args.get("account_manager", "").strip()
+    city_filter = request.args.get("city", "").strip()
+    created_from = request.args.get("created_from", "").strip()
+    created_to = request.args.get("created_to", "").strip()
+
+    query = RegisterRequest.query
+    if status_filter:
+        query = query.filter(RegisterRequest.status == status_filter)
+    if search:
+        pattern = f"%{search}%"
+        query = query.filter(or_(
+            RegisterRequest.account.ilike(pattern),
+            RegisterRequest.name.ilike(pattern),
+            RegisterRequest.account_manager.ilike(pattern),
+            RegisterRequest.printer_requested.ilike(pattern),
+            RegisterRequest.city.ilike(pattern),
+            RegisterRequest.contact.ilike(pattern),
+            RegisterRequest.phn.ilike(pattern),
+            RegisterRequest.email.ilike(pattern),
+            RegisterRequest.account_it.ilike(pattern),
+            RegisterRequest.account_it_email.ilike(pattern),
+            RegisterRequest.address1.ilike(pattern),
+            RegisterRequest.address2.ilike(pattern),
+            RegisterRequest.zip.ilike(pattern),
+            RegisterRequest.ccc.ilike(pattern),
+        ))
+    if selected_install_types:
+        query = query.filter(RegisterRequest.install_type.in_(selected_install_types))
+    if selected_printers:
+        query = query.filter(RegisterRequest.printer_requested.in_(selected_printers))
+    if manager_filter:
+        query = query.filter(RegisterRequest.account_manager == manager_filter)
+    if city_filter:
+        query = query.filter(RegisterRequest.city == city_filter)
+
+    try:
+        from_date = parse_date(created_from)
+    except ValueError:
+        from_date = None
+    try:
+        to_date = parse_date(created_to)
+    except ValueError:
+        to_date = None
+    if from_date:
+        query = query.filter(RegisterRequest.creation >= datetime.combine(from_date, datetime.min.time()))
+    if to_date:
+        query = query.filter(RegisterRequest.creation < datetime.combine(to_date + timedelta(days=1), datetime.min.time()))
+
+    query = query.order_by(RegisterRequest.account.asc())
+    if request.args.get("export") == "csv":
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, delimiter=";", lineterminator="\r\n")
+        columns = sqlalchemy_inspect(RegisterRequest).column_attrs
+        writer.writerow([prop.columns[0].name for prop in columns])
+        for req in query.all():
+            values = []
+            for prop in columns:
+                value = getattr(req, prop.key)
+                values.append(value.isoformat() if hasattr(value, "isoformat") else ("" if value is None else value))
+            writer.writerow(values)
+        response = Response("\ufeff" + output.getvalue(), content_type="text/csv; charset=utf-8")
+        response.headers["Content-Disposition"] = "attachment; filename=pedidos-filtrados.csv"
+        return response
+
+    pagination = query.paginate(page=request.args.get("page", 1, type=int), per_page=50, error_out=False)
+    statuses = InstallStatus.query.order_by(InstallStatus.id).all()
+    install_types = [row[0] for row in db.session.query(RegisterRequest.install_type).filter(
+        RegisterRequest.install_type.isnot(None), RegisterRequest.install_type != ""
+    ).distinct().order_by(RegisterRequest.install_type).all()]
+    printers = [row[0] for row in db.session.query(RegisterRequest.printer_requested).filter(
+        RegisterRequest.printer_requested.isnot(None), RegisterRequest.printer_requested != ""
+    ).distinct().order_by(RegisterRequest.printer_requested).all()]
+    managers = [row[0] for row in db.session.query(RegisterRequest.account_manager).filter(
+        RegisterRequest.account_manager.isnot(None), RegisterRequest.account_manager != ""
+    ).distinct().order_by(RegisterRequest.account_manager).all()]
+    cities = [row[0] for row in db.session.query(RegisterRequest.city).filter(
+        RegisterRequest.city.isnot(None), RegisterRequest.city != ""
+    ).distinct().order_by(RegisterRequest.city).all()]
+    return render_template(
+        "requests/search_export.html",
+        requests=pagination.items,
+        pagination=pagination,
+        search=search,
+        status_filter=status_filter,
+        selected_install_types=selected_install_types,
+        selected_printers=selected_printers,
+        manager_filter=manager_filter,
+        city_filter=city_filter,
+        created_from=created_from,
+        created_to=created_to,
+        statuses=statuses,
+        install_types=install_types,
+        printers=printers,
+        managers=managers,
+        cities=cities,
     )
 
 

@@ -17,6 +17,7 @@
       {% if g.user %}
       <ul class="navbar-nav me-auto mb-2 mb-lg-0">
         <li class="nav-item"><a class="nav-link" href="{{ url_for('requests.index') }}">Pedidos</a></li>
+        {% if g.user.is_admin or g.user.is_can_register %}<li class="nav-item"><a class="nav-link" href="{{ url_for('requests.search_export') }}">Pesquisar / Exportar</a></li>{% endif %}
         {% if g.user.is_can_register or g.user.is_admin or g.user.is_master_admin %}<li class="nav-item"><a class="nav-link" href="{{ url_for('requests.create_request') }}">Novo Pedido</a></li>{% endif %}
         <li class="nav-item"><a class="nav-link" href="{{ url_for('requests.validation_queue') }}">Aguarda Validação Impressora</a></li>
         {% if g.user.is_master_admin %}<li class="nav-item"><a class="nav-link" href="{{ url_for('admin.dashboard') }}">Admin</a></li>{% endif %}

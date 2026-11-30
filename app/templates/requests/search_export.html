@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Pesquisar e exportar pedidos{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Pesquisar e exportar pedidos</h1>
+  <a class="btn btn-outline-secondary" href="{{ url_for('requests.index') }}">Voltar aos pedidos</a>
+</div>
+
+<form class="card card-body shadow-sm mb-3" method="get">
+  <div class="row g-3">
+    <div class="col-lg-4 col-md-6">
+      <label class="form-label" for="search">Pesquisa</label>
+      <input id="search" class="form-control" name="search" value="{{ search }}" placeholder="Conta, cliente, gestor, contacto, técnico...">
+    </div>
+    <div class="col-lg-4 col-md-6">
+      <label class="form-label" for="status">Estado</label>
+      <select id="status" class="form-select" name="status">
+        <option value="">Todos os estados</option>
+        {% for st in statuses %}<option value="{{ st.status }}" {% if status_filter == st.status %}selected{% endif %}>{{ st.status }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-lg-4 col-md-6">
+      <label class="form-label" for="account_manager">Gestor</label>
+      <select id="account_manager" class="form-select" name="account_manager">
+        <option value="">Todos os gestores</option>
+        {% for manager in managers %}<option value="{{ manager }}" {% if manager_filter == manager %}selected{% endif %}>{{ manager }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-lg-6 col-md-6">
+      <label class="form-label" for="install_type">Tipo de instalação (pode selecionar vários)</label>
+      <select id="install_type" class="form-select" name="install_type" multiple size="4">
+        {% for value in install_types %}<option value="{{ value }}" {% if value in selected_install_types %}selected{% endif %}>{{ value }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-lg-6 col-md-6">
+      <label class="form-label" for="printer_requested">Impressora pedida (pode selecionar várias)</label>
+      <select id="printer_requested" class="form-select" name="printer_requested" multiple size="4">
+        {% for value in printers %}<option value="{{ value }}" {% if value in selected_printers %}selected{% endif %}>{{ value }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-lg-4 col-md-6">
+      <label class="form-label" for="city">Localidade</label>
+      <select id="city" class="form-select" name="city">
+        <option value="">Todas as localidades</option>
+        {% for value in cities %}<option value="{{ value }}" {% if city_filter == value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-lg-4 col-md-6">
+      <label class="form-label" for="created_from">Criado a partir de</label>
+      <input id="created_from" class="form-control" type="date" name="created_from" value="{{ created_from }}">
+    </div>
+    <div class="col-lg-4 col-md-6">
+      <label class="form-label" for="created_to">Criado até</label>
+      <input id="created_to" class="form-control" type="date" name="created_to" value="{{ created_to }}">
+    </div>
+  </div>
+  <div class="d-flex flex-wrap gap-2 mt-3">
+    <button class="btn btn-outline-secondary" type="submit">Filtrar</button>
+    <button class="btn btn-success" type="submit" name="export" value="csv">Exportar resultados para CSV</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('requests.search_export') }}">Limpar filtros</a>
+  </div>
+</form>
+
+<div class="d-flex justify-content-between align-items-center mb-2">
+  <span class="text-muted">{{ pagination.total }} pedidos encontrados</span>
+  <span class="small text-muted">O CSV inclui todos os resultados filtrados, não apenas esta página.</span>
+</div>
+<div class="card shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light"><tr><th>Conta</th><th>Nome</th><th>Localidade</th><th>Gestor</th><th>Instalação</th><th>Impressora</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for req in requests %}
+        <tr>
+          <td class="fw-semibold">{{ req.account }}</td>
+          <td>{{ req.name or '' }}</td>
+          <td>{{ req.zip or '' }} {{ req.city or '' }}</td>
+          <td>{{ req.account_manager }}</td>
+          <td>{{ req.install_type or '' }}</td>
+          <td>{{ req.printer_requested }}</td>
+          <td><span class="badge text-bg-secondary">{{ req.status }}</span></td>
+          <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('requests.view_request', request_id=req.id) }}">Abrir</a></td>
+        </tr>
+        {% else %}<tr><td colspan="8" class="text-center text-muted py-4">Sem pedidos para apresentar.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if pagination.pages > 1 %}
+<div class="text-center mt-3">
+  {% if pagination.has_prev %}<a class="btn btn-outline-secondary" href="{{ url_for('requests.search_export', page=pagination.prev_num, search=search, status=status_filter, install_type=selected_install_types, printer_requested=selected_printers, account_manager=manager_filter, city=city_filter, created_from=created_from, created_to=created_to) }}">Anterior</a>{% endif %}
+  <span class="mx-3">Página {{ pagination.page }} de {{ pagination.pages }}</span>
+  {% if pagination.has_next %}<a class="btn btn-outline-secondary" href="{{ url_for('requests.search_export', page=pagination.next_num, search=search, status=status_filter, install_type=selected_install_types, printer_requested=selected_printers, account_manager=manager_filter, city=city_filter, created_from=created_from, created_to=created_to) }}">Seguinte</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}
