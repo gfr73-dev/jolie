@@ -189,6 +189,22 @@ def selected_tech(tech_id):
     return RegisterItTech.query.get(int(tech_id))
 
 
+def printer_validation_recipient(req):
+    manager_user = RegisterUser.query.filter_by(
+        username=req.account_manager_email
+    ).first()
+    if manager_user and manager_user.user_dir_reg:
+        return manager_user.user_dir_reg
+    if req.account_dir_reg:
+        current_app.logger.warning(
+            "No user_dir_reg configured for the account manager on request %s; "
+            "using the request's account_dir_reg address",
+            req.id,
+        )
+        return req.account_dir_reg
+    return None
+
+
 @requests_bp.route("/")
 @login_required
 def index():
@@ -545,28 +561,37 @@ def create_request():
             )
 
         record_url = url_for("requests.view_request", request_id=req.id, _external=True)
-        if req.requires_printer_validation:
-            manager_user = RegisterUser.query.filter_by(
-                username=req.account_manager_email
-            ).first()
-            dir_reg_recipient = manager_user.user_dir_reg if manager_user else None
-            send_mail(
-                [dir_reg_recipient],
-                f"Validação de impressora pendente - Conta {req.account}",
-                "Foi criado um pedido de instalação que necessita de validação.\n\n"
-                f"Conta: {req.account}\n"
-                f"Cliente: {req.name}\n"
-                f"Gestor de Conta: {req.account_manager_email}\n\n"
-                f"Validar aqui:\n{record_url}",
-                cc_addresses=[req.account_assist],
+        try:
+            if req.requires_printer_validation:
+                email_sent = send_mail(
+                    [printer_validation_recipient(req)],
+                    f"JOLIE: Validação de impressora pendente - Conta {req.account}",
+                    "Foi criado um pedido de instalação que necessita de validação.\n\n"
+                    f"Conta: {req.account}\n"
+                    f"Cliente: {req.name}\n"
+                    f"Gestor de Conta: {req.account_manager_email}\n\n"
+                    f"Validar aqui:\n{record_url}",
+                    cc_addresses=[req.account_assist],
+                )
+            else:
+                email_sent = send_mail(
+                    [req.account_it_email],
+                    f"JOLIE: Novo pedido de instalação - Conta {req.account}",
+                    f"Foi criado um novo pedido de instalação para a conta {req.account}.\n\nAbrir pedido:\n{record_url}",
+                )
+        except Exception:
+            current_app.logger.exception(
+                "Failed to send creation email for request %s", req.id
             )
+            email_sent = False
+        if req.requires_printer_validation and email_sent:
+            flash("Pedido gravado com sucesso. Email para validação da impressora enviado.", "success")
+        elif req.requires_printer_validation:
+            flash("Pedido gravado, mas o email de validação da impressora não foi enviado.", "warning")
+        elif email_sent:
+            flash("Pedido gravado com sucesso. Email enviado ao técnico IT.", "success")
         else:
-            send_mail(
-                [req.account_it_email],
-                f"JOLIE: Novo pedido de instalação - Conta {req.account}",
-                f"Foi criado um novo pedido de instalação para a conta {req.account}.\n\nAbrir pedido:\n{record_url}",
-            )
-        flash("Pedido gravado com sucesso.", "success")
+            flash("Pedido gravado, mas o email ao técnico IT não foi enviado.", "warning")
         return redirect(url_for("requests.view_request", request_id=req.id))
     return render_template("requests/form.html", mode="create", req=None, **catalogs)
 
@@ -584,13 +609,124 @@ def view_request(request_id):
         status_can_be_changed = can_administer(g.user) and not record_is_locked(req, g.user)
         if status_can_be_changed:
             previous_status = req.status
+
+            manager_id = request.form.get("account_manager_id", "")
+            tech_id = request.form.get("account_it_id", "")
+            installation_type_id = request.form.get("installation_type_id", "")
+            keep_current_manager = manager_id == "__current__"
+            keep_current_tech = tech_id == "__current__"
+            keep_current_installation = installation_type_id == "__current__"
+            manager = (
+                AccountManager.query.filter_by(id=manager_id, active=True).first()
+                if not keep_current_manager
+                else None
+            )
+            tech = selected_tech(tech_id) if not keep_current_tech else None
+            installation_type = (
+                InstallationType.query.get(installation_type_id)
+                if not keep_current_installation
+                else None
+            )
+            contact = request.form.get("contact", "").strip()
+            phn = request.form.get("phn", "").strip()
+            email = request.form.get("email", "").strip().lower()
+            quantity = request.form.get("printer_requested_qty", "").strip()
+
+            if not keep_current_manager and not manager:
+                flash("Selecione um gestor de conta ativo.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
+            if not keep_current_tech and not tech:
+                flash("Selecione um técnico IT.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
+            if not keep_current_installation and not installation_type:
+                flash("Selecione o tipo de instalação e impressora.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
+            if not all((contact, phn)):
+                flash("Contacto e telefone são obrigatórios.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
+            if len(contact) > 160 or len(phn) > 80 or len(email) > 255:
+                flash("Um ou mais campos de contacto excedem o tamanho permitido.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
+            if email and "@" not in email:
+                flash("Indique um endereço de email válido.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
+            if quantity not in get_catalogs()["quantities"] and quantity != str(req.printer_requested_qty):
+                flash("Selecione uma quantidade entre 1 e 20.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
+
+            selected_accounts = list(dict.fromkeys(
+                value.strip() for value in request.form.getlist("keep_accounts")
+                if ASSOCIATED_ACCOUNT_RE.fullmatch(value.strip())
+            ))
+            posted_rows = associated_row_payload()
+            selected_accounts.extend(
+                account for account in posted_rows if account not in selected_accounts
+            )
+            selected_accounts = list(dict.fromkeys(selected_accounts))
+            existing_rows = {
+                row.BICCPTCLI: {field: getattr(row, field) for field in ASSOCIATED_FIELDS}
+                for row in AssociatedAccount.query.filter_by(docuid=req.docuid).all()
+            }
+            existing_accounts = set(existing_rows)
+            claims = {
+                account: owner
+                for account, owner in associated_account_claims(
+                    selected_accounts, exclude_request_id=req.id
+                ).items()
+                if account not in existing_accounts
+            }
+            if claims:
+                account, owner = next(iter(claims.items()))
+                flash(
+                    f"A conta associada {account} já pertence ao pedido da conta "
+                    f"{owner['account']} (criado por {owner['createdby']} em {owner['creation']}).",
+                    "danger",
+                )
+                return redirect(url_for("requests.view_request", request_id=req.id))
+
+            if manager:
+                req.account_manager = manager.account_manager
+                req.account_manager_email = manager.account_manager_email
+                req.account_assist = manager.account_manager_assist_email
+                req.account_dir_reg = manager.account_manager_dir_reg_email
+            if tech:
+                req.account_it = tech.tech_user_name
+                req.account_it_email = tech.tech_user_email
+
             new_status = request.form.get("status", req.status).strip()
             if new_status:
                 set_request_status(req, new_status)
+            printer_changed = bool(
+                installation_type
+                and (
+                    installation_type.installation_type != req.install_type
+                    or installation_type.printer_type != req.printer_requested
+                    or installation_type.requires_validation != req.requires_printer_validation
+                )
+            )
+            if printer_changed:
+                req.install_type = installation_type.installation_type
+                req.printer_install_type = installation_type.installation_type
+                req.printer_requested = installation_type.printer_type
+                req.requires_printer_validation = installation_type.requires_validation
+                req.is_printer_validated = None
+                req.printer_validation_changed_by = None
+                req.printer_validation_changed_at = None
+                if installation_type.requires_validation:
+                    set_request_status(req, STATUS_AWAITING_PRINTER_VALIDATION)
+                elif req.status in (
+                    STATUS_AWAITING_PRINTER_VALIDATION,
+                    STATUS_PRINTER_VALIDATED,
+                    STATUS_PRINTER_NOT_VALIDATED,
+                ):
+                    set_request_status(req, installation_type.printer_initial_status)
+
+            req.contact = contact
+            req.phn = phn
+            req.email = email or None
+            req.printer_requested_qty = quantity
             req.install_date = parse_date(request.form.get("install_date"))
             req.date_schedule = parse_date(request.form.get("date_schedule"))
-            print("RAW:", request.form.get("time_schedule"))
-            print("PARSED:", parse_time(request.form.get("time_schedule")))
             req.time_schedule = parse_time(request.form.get("time_schedule"))
             req.account_it_support = empty_to_none(
                 request.form.get("account_it_support", req.account_it_support or "")
@@ -607,13 +743,42 @@ def view_request(request_id):
             req.db_nok_1 = empty_to_none(
                 request.form.get("db_nok_1", req.db_nok_1 or "")
             )
+
+            validation_decision = request.form.get("is_printer_validated")
+            validation_changed = False
+            if not printer_changed and validation_decision is not None:
+                validation_decision = validation_decision.strip()
+                if validation_decision == "" and req.is_printer_validated and g.user.is_master_admin:
+                    req.is_printer_validated = None
+                    req.printer_validation_changed_by = None
+                    req.printer_validation_changed_at = None
+                    set_request_status(req, STATUS_AWAITING_PRINTER_VALIDATION)
+                    validation_changed = True
+                elif validation_decision in ("validated", "not_validated") and validation_decision != req.is_printer_validated:
+                    req.is_printer_validated = validation_decision
+                    req.printer_validation_changed_by = g.user.username
+                    req.printer_validation_changed_at = datetime.utcnow()
+                    set_request_status(
+                        req,
+                        STATUS_PRINTER_VALIDATED if validation_decision == "validated" else STATUS_PRINTER_NOT_VALIDATED,
+                    )
+                    validation_changed = True
+
+            try:
+                AssociatedAccount.query.filter_by(docuid=req.docuid).delete(
+                    synchronize_session=False
+                )
+                save_associated_accounts(req.docuid, selected_accounts, posted_rows, existing_rows)
+            except Exception:
+                db.session.rollback()
+                current_app.logger.exception(
+                    "Failed to update request %s and associated accounts", req.id
+                )
+                flash("Não foi possível guardar as alterações do pedido.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
         db.session.commit()
-        if (
-            status_can_be_changed
-            and previous_status != req.status
-            and req.status in (STATUS_INSTALLED, STATUS_NOT_INSTALLED)
-        ):
-            record_url = url_for("requests.view_request", request_id=req.id, _external=True)
+        record_url = url_for("requests.view_request", request_id=req.id, _external=True)
+        if status_can_be_changed and previous_status != req.status and req.status in (STATUS_INSTALLED, STATUS_NOT_INSTALLED):
             status_body = (
                 f"O pedido de instalação foi atualizado para {req.status}.\n\n"
                 f"Conta: {req.account}\n"
@@ -644,6 +809,49 @@ def view_request(request_id):
                 flash(f"Email de {req.status} enviado ao gestor e assistente de conta.", "success")
             else:
                 flash("Pedido atualizado, mas o email não foi enviado.", "warning")
+        if status_can_be_changed and printer_changed and installation_type.requires_validation:
+            try:
+                sent = send_mail(
+                    [printer_validation_recipient(req)],
+                    f"JOLIE: Validação de impressora pendente - Conta {req.account}",
+                    "O pedido de instalação foi alterado e necessita de validação da impressora.\n\n"
+                    f"Conta: {req.account}\nCliente: {req.name}\n"
+                    f"Gestor de Conta: {req.account_manager_email}\n"
+                    f"Impressora: {req.printer_requested}\n\nValidar aqui:\n{record_url}",
+                    cc_addresses=[req.account_assist],
+                )
+            except Exception:
+                current_app.logger.exception(
+                    "Failed to send printer validation email for altered request %s", req.id
+                )
+                sent = False
+            flash(
+                "Pedido atualizado; email de validação enviado." if sent
+                else "Pedido atualizado, mas o email de validação não foi enviado.",
+                "success" if sent else "warning",
+            )
+        if status_can_be_changed and validation_changed:
+            if req.is_printer_validated == "validated":
+                send_mail(
+                    [req.account_it_email],
+                    f"Impressora validada - Conta {req.account}",
+                    "A impressora foi validada.\n\n"
+                    f"Conta: {req.account}\nCliente: {req.name}\n"
+                    f"Gestor de Conta: {req.account_manager_email}\n\nAbrir pedido:\n{record_url}",
+                    cc_addresses=[req.account_manager_email, req.account_assist],
+                )
+            elif req.is_printer_validated == "not_validated":
+                send_mail(
+                    [req.account_it_email, req.account_manager_email, req.account_assist],
+                    f"Impressora não validada - Conta {req.account}",
+                    "A impressora não foi validada.\n\n"
+                    f"Conta: {req.account}\nCliente: {req.name}\n"
+                    f"Gestor de Conta: {req.account_manager_email}\n\nAbrir pedido:\n{record_url}",
+                )
+            elif req.is_printer_validated is None:
+                flash("Validação removida; o pedido voltou a aguardar validação.", "success")
+        if status_can_be_changed:
+            flash("Alterações guardadas.", "success")
         else:
             flash("Pedido atualizado.", "success")
         return redirect(url_for("requests.view_request", request_id=req.id))
@@ -848,15 +1056,11 @@ def alter_request_printer(request_id):
     db.session.commit()
 
     if printer_changed and installation_type.requires_validation:
-        manager_user = RegisterUser.query.filter_by(
-            username=req.account_manager_email
-        ).first()
-        dir_reg_recipient = manager_user.user_dir_reg if manager_user else None
         record_url = url_for("requests.view_request", request_id=req.id, _external=True)
         try:
             sent = send_mail(
-                [dir_reg_recipient],
-                f"Validação de impressora pendente - Conta {req.account}",
+                [printer_validation_recipient(req)],
+                f"JOLIE: Validação de impressora pendente - Conta {req.account}",
                 "O pedido de instalação foi alterado e necessita de validação da impressora.\n\n"
                 f"Conta: {req.account}\n"
                 f"Cliente: {req.name}\n"
@@ -941,34 +1145,58 @@ def validate_printer(request_id):
 
     record_url = url_for("requests.view_request", request_id=req.id, _external=True)
     if decision == "validated":
-        send_mail(
-            [req.account_it_email],
-            f"JOLIE: Impressora validada - Conta {req.account}",
-            "A impressora foi validada.\n\n"
-            f"Conta: {req.account}\n"
-            f"Cliente: {req.name}\n"
-            f"Gestor de Conta: {req.account_manager_email}\n\n"
-            f"Abrir pedido:\n{record_url}",
-            cc_addresses=[req.account_manager_email, req.account_assist],
-        )
-        flash(
-            "Impressora validada. O pedido foi atualizado para IMPRESSORA VALIDADA e o técnico IT foi notificado.",
-            "success",
-        )
+        try:
+            email_sent = send_mail(
+                [req.account_it_email],
+                f"JOLIE: Impressora validada - Conta {req.account}",
+                "A impressora foi validada.\n\n"
+                f"Conta: {req.account}\n"
+                f"Cliente: {req.name}\n"
+                f"Gestor de Conta: {req.account_manager_email}\n\n"
+                f"Abrir pedido:\n{record_url}",
+                cc_addresses=[req.account_manager_email, req.account_assist],
+            )
+        except Exception:
+            current_app.logger.exception(
+                "Failed to send printer validation confirmation for request %s", req.id
+            )
+            email_sent = False
+        if email_sent:
+            flash(
+                "Impressora validada. Foi enviado um email ao técnico IT para dar seguimento ao pedido.",
+                "success",
+            )
+        else:
+            flash(
+                "Impressora validada, mas não foi possível enviar o email ao técnico IT para seguimento.",
+                "warning",
+            )
     else:
-        send_mail(
-            [req.account_it_email, req.account_manager_email, req.account_assist],
-            f"Impressora não validada - Conta {req.account}",
-            "A impressora não foi validada.\n\n"
-            f"Conta: {req.account}\n"
-            f"Cliente: {req.name}\n"
-            f"Gestor de Conta: {req.account_manager_email}\n\n"
-            f"Abrir pedido:\n{record_url}",
-        )
-        flash(
-            "Impressora marcada como não validada. O pedido foi atualizado para IMPRESSORA NÃO VALIDADA. Técnico IT, gestor de conta e assistente de conta foram notificados.",
-            "warning",
-        )
+        try:
+            email_sent = send_mail(
+                [req.account_it_email, req.account_manager_email, req.account_assist],
+                f"Impressora não validada - Conta {req.account}",
+                "A impressora não foi validada.\n\n"
+                f"Conta: {req.account}\n"
+                f"Cliente: {req.name}\n"
+                f"Gestor de Conta: {req.account_manager_email}\n\n"
+                f"Abrir pedido:\n{record_url}",
+            )
+        except Exception:
+            current_app.logger.exception(
+                "Failed to send printer not-validated notification for request %s", req.id
+            )
+            email_sent = False
+        if email_sent:
+            flash(
+                "Impressora marcada como não validada. O pedido foi atualizado e o email foi enviado ao técnico IT, gestor e assistente.",
+                "warning",
+            )
+        else:
+            flash(
+                "Impressora marcada como não validada, mas o email de notificação não foi enviado.",
+                "warning",
+            )
     return redirect(url_for("requests.view_request", request_id=req.id))
 
 

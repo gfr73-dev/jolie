@@ -7,13 +7,13 @@
   <h1 class="h3 mb-0">Pedido {{ req.account }} - {{ req.name }}</h1>
   <a class="btn btn-outline-secondary" href="{{ url_for('requests.index') }}">Voltar</a>
 </div>
+{% if can_admin and not record_locked %}<form id="requestEditForm" method="post" action="{{ url_for('requests.view_request', request_id=req.id) }}"></form>{% endif %}
 
 <div class="row g-3">
   <div class="col-lg-8">
     <div class="card shadow-sm">
       <div class="card-header fw-semibold">Detalhes do Pedido</div>
       <div class="card-body">
-        {% if can_admin and not record_locked %}<form method="post" action="{{ url_for('requests.update_request_details', request_id=req.id) }}">{% endif %}
         <dl class="row mb-0">
           <dt class="col-sm-3">Criação</dt>
           <dd class="col-sm-9">{{ req.creation.strftime('%Y-%m-%d %H:%M') }}</dd>
@@ -31,9 +31,9 @@
           <dd class="col-sm-9">
             {% if can_admin and not record_locked %}
             <div class="row g-2">
-              <div class="col-md-4"><label class="form-label small mb-1" for="edit-contact">Nome</label><input id="edit-contact" class="form-control form-control-sm" name="contact" value="{{ req.contact }}" required></div>
-              <div class="col-md-4"><label class="form-label small mb-1" for="edit-phone">Telefone</label><input id="edit-phone" class="form-control form-control-sm" name="phn" type="tel" value="{{ req.phn }}" required></div>
-              <div class="col-md-4"><label class="form-label small mb-1" for="edit-email">Email</label><input id="edit-email" class="form-control form-control-sm" name="email" type="email" value="{{ req.email or '' }}"></div>
+              <div class="col-md-4"><label class="form-label small mb-1" for="edit-contact">Nome</label><input form="requestEditForm" id="edit-contact" class="form-control form-control-sm" name="contact" value="{{ req.contact }}" required></div>
+              <div class="col-md-4"><label class="form-label small mb-1" for="edit-phone">Telefone</label><input form="requestEditForm" id="edit-phone" class="form-control form-control-sm" name="phn" type="tel" value="{{ req.phn }}" required></div>
+              <div class="col-md-4"><label class="form-label small mb-1" for="edit-email">Email</label><input form="requestEditForm" id="edit-email" class="form-control form-control-sm" name="email" type="email" value="{{ req.email or '' }}"></div>
             </div>
             {% else %}{{ req.contact }} | {{ req.phn }} | {{ req.email or '' }}{% endif %}
           </dd>
@@ -45,7 +45,7 @@
             {% for manager in account_managers %}
               {% if manager.account_manager_email == req.account_manager_email %}{% set manager_match.email_found = true %}{% endif %}
             {% endfor %}
-            <select class="form-select form-select-sm" name="account_manager_id" aria-label="Gestor de conta" required>
+            <select form="requestEditForm" class="form-select form-select-sm" name="account_manager_id" aria-label="Gestor de conta" required>
               <option value="">Escolha o Gestor</option>
               {% for manager in account_managers %}
               {% set manager_selected = manager.account_manager_email == req.account_manager_email or (not manager_match.email_found and not manager_match.found and manager.account_manager == req.account_manager) %}
@@ -66,7 +66,7 @@
             {% for tech in techs %}
               {% if tech.tech_user_email == req.account_it_email %}{% set tech_match.email_found = true %}{% endif %}
             {% endfor %}
-            <select class="form-select form-select-sm" name="account_it_id" aria-label="Técnico IT" required>
+            <select form="requestEditForm" class="form-select form-select-sm" name="account_it_id" aria-label="Técnico IT" required>
               <option value="">Escolha Técnico</option>
               {% for tech in techs %}
               {% set tech_selected = tech.tech_user_email == req.account_it_email or (not tech_match.email_found and not tech_match.found and tech.tech_user_name == req.account_it) %}
@@ -86,7 +86,7 @@
             <div class="row g-2 align-items-center">
               <div class="col-md-7">
                 {% set installation_match = namespace(found=false) %}
-                <select class="form-select form-select-sm" name="installation_type_id" aria-label="Tipo de instalação e impressora" required>
+                <select form="requestEditForm" class="form-select form-select-sm" name="installation_type_id" aria-label="Tipo de instalação e impressora" required>
                   <option value="">Tipo de Impressora</option>
                   {% for installation_type in installation_types %}
                   {% if installation_type.printer_type == req.printer_requested and installation_type.installation_type == req.install_type %}
@@ -98,7 +98,7 @@
                 </select>
               </div>
               <div class="col-md-5">
-                <select class="form-select form-select-sm" name="printer_requested_qty" aria-label="Quantidade solicitada" required>
+                <select form="requestEditForm" class="form-select form-select-sm" name="printer_requested_qty" aria-label="Quantidade solicitada" required>
                   {% if req.printer_requested_qty|string not in quantities %}<option value="{{ req.printer_requested_qty }}" selected>{{ req.printer_requested_qty }} (atual)</option>{% endif %}
                   {% for quantity in quantities %}
                   <option value="{{ quantity }}" {% if quantity == req.printer_requested_qty|string %}selected{% endif %}>{{ quantity }}</option>
@@ -107,7 +107,27 @@
               </div>
             </div>
             {% else %}{{ req.install_type }} > {{ req.printer_requested }} > Qtd {{ req.printer_requested_qty }}{% endif %}
+            {% if (g.user.can_alter_printer or g.user.is_master_admin) and not record_locked %}
+            <button class="btn btn-sm btn-outline-primary mt-2" type="button" data-bs-toggle="modal" data-bs-target="#alterPrinterModal">Alterar gestor, técnico IT ou impressora</button>
+            {% endif %}
           </dd>
+
+          {% if req.requires_printer_validation %}
+          <dt class="col-sm-3">Validação da impressora</dt>
+          <dd class="col-sm-9">
+            {% if (can_admin or g.user.is_dir_reg) and not record_locked %}
+            <form class="d-flex align-items-center gap-2" method="post" action="{{ url_for('requests.validate_printer', request_id=req.id) }}">
+              <select class="form-select form-select-sm w-auto" name="is_printer_validated" {% if req.is_printer_validated and not g.user.is_master_admin %}disabled{% endif %}>
+                <option value="" {% if not req.is_printer_validated %}selected{% endif %}>Pendente</option>
+                <option value="validated" {% if req.is_printer_validated == 'validated' %}selected{% endif %}>Impressora validada</option>
+                <option value="not_validated" {% if req.is_printer_validated == 'not_validated' %}selected{% endif %}>Impressora não validada</option>
+              </select>
+              <button class="btn btn-sm btn-warning text-nowrap" type="submit" {% if req.is_printer_validated and not g.user.is_master_admin %}disabled{% endif %}>Guardar validação</button>
+            </form>
+            {% else %}<span>{{ req.validation_label() }}</span>{% endif %}
+            {% if req.is_printer_validated %}<span class="text-muted small ms-2">{{ req.printer_validation_changed_by }} · {{ req.printer_validation_changed_at }}</span>{% endif %}
+          </dd>
+          {% endif %}
 
           <dt class="col-sm-3">Status</dt>
           <dd class="col-sm-9">
@@ -122,19 +142,16 @@
             {% endif %}
           </dd>
 
-          <dt class="col-sm-3">Validação Impressora</dt>
-          <dd class="col-sm-9">{{ req.validation_label() }}</dd>
-
           <dt class="col-sm-3">Observações</dt>
           <dd class="col-sm-9">{{ req.obs_migracao or '' }}</dd>
         </dl>
-        {% if can_admin and not record_locked %}<button class="btn btn-primary btn-sm mt-3" type="submit">Guardar dados do pedido</button></form>{% endif %}
       </div>
     </div>
     <div class="card shadow-sm mt-3">
       <div class="card-header fw-semibold">Contas associadas ({{ associated_accounts|length }})</div>
       <div class="card-body">
-        {% if can_admin and not record_locked %}<form id="associatedAccountsForm" method="post" action="{{ url_for('requests.update_associated_accounts', request_id=req.id) }}"><input type="hidden" name="associated_account_data" id="associatedAccountData" value="[]">{% endif %}
+        {% if can_admin and not record_locked %}<input form="requestEditForm" type="hidden" name="associated_account_data" id="associatedAccountData" value="[]">{% endif %}
+        <div id="associatedAccountsArea">
         {% if can_admin and not record_locked %}
           <div class="input-group mb-3"><input id="associatedPrefix" class="form-control" maxlength="6" inputmode="numeric" placeholder="Prefixo de conta (6 dígitos)"><button class="btn btn-outline-primary" type="button" id="associatedLookup">Pesquisar contas</button></div>
           <div id="associatedResults" class="table-responsive mb-3"></div>
@@ -151,8 +168,8 @@
                 <tr>
                   {% if can_admin and not record_locked %}
                   <td>
-                    <input class="form-check-input" type="checkbox" name="keep_accounts" value="{{ account.BICCPTCLI }}" checked {% if claim %}disabled title="{{ claim_hint }}"{% endif %} data-bicvcli="{{ account.BICVCLI or '' }}" data-service-rc="{{ account.SERVICE_RC or '' }}" data-serviceb2c="{{ account.SERVICEB2C or '' }}" data-bicact="{{ account.BICACT or '' }}" data-serv-frio="{{ account.SERV_FRIO or '' }}" aria-label="Manter {{ account.BICCPTCLI }}">
-                    {% if claim %}<input type="hidden" name="keep_accounts" value="{{ account.BICCPTCLI }}">{% endif %}
+                    <input form="requestEditForm" class="form-check-input" type="checkbox" name="keep_accounts" value="{{ account.BICCPTCLI }}" checked {% if claim %}disabled title="{{ claim_hint }}"{% endif %} data-bicvcli="{{ account.BICVCLI or '' }}" data-service-rc="{{ account.SERVICE_RC or '' }}" data-serviceb2c="{{ account.SERVICEB2C or '' }}" data-bicact="{{ account.BICACT or '' }}" data-serv-frio="{{ account.SERV_FRIO or '' }}" aria-label="Manter {{ account.BICCPTCLI }}">
+                    {% if claim %}<input form="requestEditForm" type="hidden" name="keep_accounts" value="{{ account.BICCPTCLI }}">{% endif %}
                   </td>
                   {% endif %}
                   <td class="font-monospace" {% if claim %}title="{{ claim_hint }}"{% endif %}>{{ account.BICCPTCLI }}</td>
@@ -164,7 +181,7 @@
           </div>
           {% else %}<p class="text-muted">Nenhuma conta associada.</p>{% endif %}
         </div>
-        {% if can_admin and not record_locked %}<button class="btn btn-primary btn-sm" type="submit">Guardar contas associadas</button></form>{% endif %}
+        </div>
       </div>
     </div>
   </div>
@@ -212,13 +229,6 @@
     </div>
     {% endif %}
     {% if (g.user.can_alter_printer or g.user.is_master_admin) and not record_locked %}
-    <div class="card shadow-sm mb-3">
-      <div class="card-header fw-semibold">Alterar dados da impressora</div>
-      <div class="card-body">
-        <p class="text-muted small">Atualize o gestor, o email do técnico IT e o tipo de impressora deste pedido.</p>
-        <button class="btn btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#alterPrinterModal">Alterar dados</button>
-      </div>
-    </div>
     <div class="modal fade" id="alterPrinterModal" tabindex="-1" aria-labelledby="alterPrinterModalLabel" aria-hidden="true">
       <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -265,7 +275,7 @@
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-              <button class="btn btn-primary" type="submit">Guardar alterações</button>
+              <button class="btn btn-primary" type="submit">Aplicar alterações da impressora</button>
             </div>
           </form>
         </div>
@@ -273,12 +283,11 @@
     </div>
     {% endif %}
     <div class="card shadow-sm mb-3">
-      <div class="card-header fw-semibold">Atualizar Pedido</div>
+      <div class="card-header fw-semibold">Estado e agendamento</div>
       <div class="card-body">
-        <form method="post">
           <div class="mb-3">
             <label class="form-label">Status</label>
-            <select class="form-select" name="status" {% if not can_admin or record_locked %}disabled{% endif %}>
+            <select form="requestEditForm" class="form-select" name="status" {% if not can_admin or record_locked %}disabled{% endif %}>
               {% for st in statuses %}
               <option value="{{ st.status }}" {% if req.status == st.status %}selected{% endif %}>{{ st.status }}</option>
               {% endfor %}
@@ -290,68 +299,34 @@
 
           <div class="mb-3">
             <label class="form-label">Data Agendamento</label>
-            <input class="form-control" name="date_schedule" type="date" value="{{ req.date_schedule.isoformat() if req.date_schedule else '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
+            <input form="requestEditForm" class="form-control" name="date_schedule" type="date" value="{{ req.date_schedule.isoformat() if req.date_schedule else '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
           </div>
             
             <div class="mb-3">
             <label class="form-label">Hora Agendamento</label>
-            <input class="form-control" name="time_schedule" type="time" value="{{ req.time_schedule.strftime('%H:%M') if req.time_schedule else '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
+            <input form="requestEditForm" class="form-control" name="time_schedule" type="time" value="{{ req.time_schedule.strftime('%H:%M') if req.time_schedule else '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
           </div>
 
           <div class="mb-3">
             <label class="form-label">IT support</label>
-            <input class="form-control" name="account_it_support" type="text" value="{{ req.account_it_support or '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
+            <input form="requestEditForm" class="form-control" name="account_it_support" type="text" value="{{ req.account_it_support or '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
           </div>
 
           <div class="mb-3">
             <label class="form-label">Data Instalação</label>
-            <input class="form-control" name="install_date" type="date" value="{{ req.install_date.isoformat() if req.install_date else '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
+            <input form="requestEditForm" class="form-control" name="install_date" type="date" value="{{ req.install_date.isoformat() if req.install_date else '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
           </div>
 
-
-          <button class="btn btn-primary mt-1" type="submit" {% if not can_admin or record_locked %}disabled{% endif %}>Guardar alterações</button>
-        </form>
       </div>
     </div>
-
-    {% if req.requires_printer_validation %}
-    <div class="card shadow-sm">
-      <div class="card-header fw-semibold">Validação Impressora</div>
-      <div class="card-body">
-        <form id="viewForm"method="post" action="{{ url_for('requests.validate_printer', request_id=req.id) }}">
-          <select class="form-select mb-3" name="is_printer_validated" {% if not (can_admin or g.user.is_dir_reg) or record_locked or (req.is_printer_validated and not g.user.is_master_admin) %}disabled{% endif %}>
-            <option value="">Pendente</option>
-            <option value="validated" {% if req.is_printer_validated == 'validated' %}selected{% endif %}>Impressora validada</option>
-            <option value="not_validated" {% if req.is_printer_validated == 'not_validated' %}selected{% endif %}>Impressora não validada</option>
-          </select>
-
-          <button id="gravarBtn" class="btn btn-warning" type="submit" {% if not (can_admin or g.user.is_dir_reg) or record_locked or (req.is_printer_validated and not g.user.is_master_admin) %}disabled{% endif %}>
-            Guardar validação
-          </button>
-          <script>
-          document.getElementById("viewForm").addEventListener("submit", function () {
-          document.getElementById("gravarBtn").disabled = true;
-          document.getElementById("gravarBtn").textContent = "A gravar...";
-          });
-          </script>
-          {% if not (can_admin or g.user.is_dir_reg) or record_locked %}
-          <div class="form-text">Todos conseguem ver, mas só admin ou Direção Regional podem alterar.</div>
-          {% endif %}
-
-          {% if req.is_printer_validated %}
-          <div class="alert alert-info mt-3">
-            <strong>Validação concluída</strong><br>
-            Resultado: {{ req.validation_label() }}<br>
-            Utilizador: {{ req.printer_validation_changed_by }}<br>
-            Data: {{ req.printer_validation_changed_at }}
-          </div>
-          {% endif %}
-        </form>
-      </div>
-    </div>
-    {% endif %}
   </div>
 </div>
+
+{% if can_admin and not record_locked %}
+<div class="d-flex justify-content-end mt-3 mb-4">
+  <button class="btn btn-primary" type="submit" form="requestEditForm">Guardar alterações</button>
+</div>
+{% endif %}
 
 {% if can_admin and not record_locked %}
 <script>
@@ -370,7 +345,7 @@ document.getElementById('associatedLookup').addEventListener('click', async () =
     const account = String(row.BICCPTCLI ?? '');
     if ([...document.querySelectorAll('input[name="keep_accounts"]')].some(input => input.value === account)) return;
     const tr = document.createElement('tr');
-    const check = document.createElement('input'); check.type='checkbox'; check.name='keep_accounts'; check.value=account;
+    const check = document.createElement('input'); check.type='checkbox'; check.name='keep_accounts'; check.value=account; check.setAttribute('form', 'requestEditForm');
     const owner = row.associated_request;
     const hint = owner ? `Pedido principal: ${owner.account}\nCriado por: ${owner.createdby}\nCriado em: ${owner.creation}` : '';
     if (owner) { check.disabled = true; check.title = hint; }
@@ -382,9 +357,9 @@ document.getElementById('associatedLookup').addEventListener('click', async () =
     tbody.append(tr);
   });
 });
-const associatedForm = document.getElementById('associatedAccountsForm');
-associatedForm.addEventListener('submit', () => {
-  const selected = [...associatedForm.querySelectorAll('input[name="keep_accounts"]:checked')].map(input => ({
+const requestEditForm = document.getElementById('requestEditForm');
+requestEditForm.addEventListener('submit', () => {
+  const selected = [...document.querySelectorAll('#associatedAccountsArea input[name="keep_accounts"]:checked')].map(input => ({
     BICCPTCLI: input.value,
     BICVCLI: input.dataset.bicvcli || null,
     SERVICE_RC: input.dataset.serviceRc || null,
