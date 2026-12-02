@@ -89,6 +89,7 @@ def add_user():
         is_master_admin=request.form.get("is_master_admin") == "on",
         is_dir_reg=request.form.get("is_dir_reg") == "on",
         is_can_register=request.form.get("is_can_register") == "on",
+        can_alter_printer=request.form.get("can_alter_printer") == "on",
         is_active=True,
     )
     password = make_temporary_password()
@@ -123,6 +124,7 @@ def update_user(user_id):
     user.is_master_admin = request.form.get("is_master_admin") == "on"
     user.is_dir_reg = request.form.get("is_dir_reg") == "on"
     user.is_can_register = request.form.get("is_can_register") == "on"
+    user.can_alter_printer = request.form.get("can_alter_printer") == "on"
     user.is_active = request.form.get("is_active") == "on"
     db.session.commit()
     flash("Utilizador atualizado.", "success")
@@ -247,6 +249,7 @@ def add_account_manager():
     dir_reg_email = request.form.get(
         "account_manager_dir_reg_email", ""
     ).strip().lower()
+    assist_email = request.form.get("account_manager_assist_email", "").strip().lower() or None
     active = request.form.get("active") == "on"
 
     if not manager_name:
@@ -264,6 +267,7 @@ def add_account_manager():
     if existing:
         existing.account_manager = manager_name
         existing.account_manager_dir_reg_email = dir_reg_email
+        existing.account_manager_assist_email = assist_email
         existing.active = active
         flash("Gestor de conta atualizado.", "success")
     else:
@@ -272,6 +276,7 @@ def add_account_manager():
                 account_manager=manager_name,
                 account_manager_email=manager_email,
                 account_manager_dir_reg_email=dir_reg_email,
+                account_manager_assist_email=assist_email,
                 active=active,
             )
         )
@@ -290,6 +295,7 @@ def update_account_manager(manager_id):
     dir_reg_email = request.form.get(
         "account_manager_dir_reg_email", ""
     ).strip().lower()
+    assist_email = request.form.get("account_manager_assist_email", "").strip().lower() or None
 
     if not manager_name:
         flash("Preencha o nome do gestor.", "danger")
@@ -302,6 +308,7 @@ def update_account_manager(manager_id):
     manager.account_manager = manager_name
     manager.account_manager_email = manager_email
     manager.account_manager_dir_reg_email = dir_reg_email
+    manager.account_manager_assist_email = assist_email
     manager.active = request.form.get("active") == "on"
     db.session.commit()
     flash("Gestor atualizado.", "success")

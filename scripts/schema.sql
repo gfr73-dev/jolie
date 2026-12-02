@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS register_users (
   is_master_admin BOOLEAN NOT NULL DEFAULT FALSE,
   is_dir_reg BOOLEAN NOT NULL DEFAULT FALSE,
   is_can_register BOOLEAN NOT NULL DEFAULT FALSE,
+  can_alter_printer BOOLEAN NOT NULL DEFAULT FALSE,
   is_active TINYINT(1) NOT NULL DEFAULT 1
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -38,6 +39,7 @@ CREATE TABLE account_managers (
     account_manager_name VARCHAR(200) NOT NULL,
     account_manager_email VARCHAR(255) NOT NULL UNIQUE,
     account_manager_dir_reg_email VARCHAR(255) NOT NULL,
+    account_manager_assist_email VARCHAR(255) NULL,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     INDEX idx_mgr_email (account_manager_email)
 );

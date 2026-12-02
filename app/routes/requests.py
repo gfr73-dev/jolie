@@ -27,6 +27,7 @@ from app.models import (
     InstallStatus,
     RegisterItTech,
     AccountManager,
+    RegisterUser,
     RegisterRequestHistory,
     AssociatedAccount,
 )
@@ -47,6 +48,8 @@ ACCOUNT_RE = re.compile(r"^\d{8}$")
 ASSOCIATED_ACCOUNT_RE = re.compile(r"^\d{8}$")
 STATUS_AWAITING_PRINTER_PICKUP = "AGUARDA RECOLHA IMPRESSORA"
 STATUS_PRINTER_COLLECTED = "IMPRESSORA RECOLHIDA"
+STATUS_INSTALLED = "INSTALADO"
+STATUS_NOT_INSTALLED = "NÃO INSTALADO"
 
 
 def can_register(user):
@@ -58,7 +61,7 @@ def can_administer(user):
 
 
 def record_is_locked(req, user):
-    return req.status == STATUS_PRINTER_COLLECTED and not user.is_master_admin
+    return req.status in (STATUS_PRINTER_COLLECTED, STATUS_NOT_INSTALLED) and not user.is_master_admin
 
 STATUS_AWAITING_PRINTER_VALIDATION = "Aguarda Validação Impressora"
 STATUS_PRINTER_VALIDATED = "IMPRESSORA VALIDADA"
@@ -497,6 +500,7 @@ def create_request():
             gps_n_1=empty_to_none(request.form.get("gps_n_1", "")),
             account_manager=manager.account_manager,
             account_manager_email=manager.account_manager_email,
+            account_assist=manager.account_manager_assist_email,
             account_dir_reg=manager.account_manager_dir_reg_email,
             printer_requested=installation_type.printer_type,
             printer_install_type=installation_type.installation_type,
@@ -542,14 +546,19 @@ def create_request():
 
         record_url = url_for("requests.view_request", request_id=req.id, _external=True)
         if req.requires_printer_validation:
+            manager_user = RegisterUser.query.filter_by(
+                username=req.account_manager_email
+            ).first()
+            dir_reg_recipient = manager_user.user_dir_reg if manager_user else None
             send_mail(
-                [req.account_dir_reg],
+                [dir_reg_recipient],
                 f"Validação de impressora pendente - Conta {req.account}",
                 "Foi criado um pedido de instalação que necessita de validação.\n\n"
                 f"Conta: {req.account}\n"
                 f"Cliente: {req.name}\n"
                 f"Gestor de Conta: {req.account_manager_email}\n\n"
                 f"Validar aqui:\n{record_url}",
+                cc_addresses=[req.account_assist],
             )
         else:
             send_mail(
@@ -572,7 +581,9 @@ def view_request(request_id):
         [row.BICCPTCLI for row in associated_accounts], exclude_request_id=req.id
     )
     if request.method == "POST":
-        if can_administer(g.user) and not record_is_locked(req, g.user):
+        status_can_be_changed = can_administer(g.user) and not record_is_locked(req, g.user)
+        if status_can_be_changed:
+            previous_status = req.status
             new_status = request.form.get("status", req.status).strip()
             if new_status:
                 set_request_status(req, new_status)
@@ -597,7 +608,44 @@ def view_request(request_id):
                 request.form.get("db_nok_1", req.db_nok_1 or "")
             )
         db.session.commit()
-        flash("Pedido atualizado.", "success")
+        if (
+            status_can_be_changed
+            and previous_status != req.status
+            and req.status in (STATUS_INSTALLED, STATUS_NOT_INSTALLED)
+        ):
+            record_url = url_for("requests.view_request", request_id=req.id, _external=True)
+            status_body = (
+                f"O pedido de instalação foi atualizado para {req.status}.\n\n"
+                f"Conta: {req.account}\n"
+                f"Cliente: {req.name}\n"
+                f"Morada: {', '.join(filter(None, [req.address1, req.address2, req.zip, req.city]))}\n"
+                f"Contacto: {req.contact}\n"
+                f"Telefone: {req.phn}\n"
+                f"Gestor de Conta: {req.account_manager}\n"
+                f"Email do gestor: {req.account_manager_email}\n"
+                f"Assistente de conta: {req.account_assist}\n"
+                f"Técnico IT: {req.account_it}\n"
+                f"Impressora: {req.printer_requested}\n"
+                f"Quantidade: {req.printer_requested_qty}\n\n"
+                f"Abrir pedido:\n{record_url}"
+            )
+            try:
+                sent = send_mail(
+                    [req.account_manager_email, req.account_assist],
+                    f"Pedido JOLIE {req.status} - Conta {req.account}",
+                    status_body,
+                )
+            except Exception:
+                current_app.logger.exception(
+                    "Failed to send %s email for request %s", req.status, req.id
+                )
+                sent = False
+            if sent:
+                flash(f"Email de {req.status} enviado ao gestor e assistente de conta.", "success")
+            else:
+                flash("Pedido atualizado, mas o email não foi enviado.", "warning")
+        else:
+            flash("Pedido atualizado.", "success")
         return redirect(url_for("requests.view_request", request_id=req.id))
     return render_template(
         "requests/view.html", req=req, associated_accounts=associated_accounts,
@@ -710,6 +758,7 @@ def update_request_details(request_id):
     if manager:
         req.account_manager = manager.account_manager
         req.account_manager_email = manager.account_manager_email
+        req.account_assist = manager.account_manager_assist_email
         req.account_dir_reg = manager.account_manager_dir_reg_email
     if tech:
         req.account_it = tech.tech_user_name
@@ -724,6 +773,109 @@ def update_request_details(request_id):
     req.email = email or None
     db.session.commit()
     flash("Dados do pedido atualizados.", "success")
+    return redirect(url_for("requests.view_request", request_id=req.id))
+
+
+@requests_bp.post("/requests/<int:request_id>/alter-printer")
+@login_required
+def alter_request_printer(request_id):
+    req = RegisterRequest.query.get_or_404(request_id)
+    if not (g.user.can_alter_printer or g.user.is_master_admin) or record_is_locked(req, g.user):
+        flash("Não tem permissões para alterar a impressora deste pedido.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
+
+    manager_id = request.form.get("account_manager_id", "")
+    tech_id = request.form.get("account_it_id", "")
+    installation_type_id = request.form.get("installation_type_id", "")
+    keep_manager = manager_id == "__current__"
+    keep_tech = tech_id == "__current__"
+    keep_installation_type = installation_type_id == "__current__"
+    manager = (
+        AccountManager.query.filter_by(id=manager_id, active=True).first()
+        if not keep_manager
+        else None
+    )
+    tech = selected_tech(tech_id) if not keep_tech else None
+    installation_type = (
+        InstallationType.query.get(installation_type_id)
+        if not keep_installation_type
+        else None
+    )
+    if not keep_manager and not manager:
+        flash("Selecione um gestor de conta ativo.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
+    if not keep_installation_type and not installation_type:
+        flash("Selecione um tipo de instalação e impressora válido.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
+    if not keep_tech and not tech:
+        flash("Selecione um técnico IT válido.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
+
+    if manager:
+        req.account_manager = manager.account_manager
+        req.account_manager_email = manager.account_manager_email
+        req.account_assist = manager.account_manager_assist_email
+        req.account_dir_reg = manager.account_manager_dir_reg_email
+    if tech:
+        req.account_it = tech.tech_user_name
+        req.account_it_email = tech.tech_user_email
+
+    printer_changed = bool(
+        installation_type
+        and (
+            installation_type.installation_type != req.install_type
+            or installation_type.printer_type != req.printer_requested
+            or installation_type.requires_validation != req.requires_printer_validation
+        )
+    )
+    if printer_changed:
+        req.install_type = installation_type.installation_type
+        req.printer_install_type = installation_type.installation_type
+        req.printer_requested = installation_type.printer_type
+        req.requires_printer_validation = installation_type.requires_validation
+        req.is_printer_validated = None
+        req.printer_validation_changed_by = None
+        req.printer_validation_changed_at = None
+        if installation_type.requires_validation:
+            set_request_status(req, STATUS_AWAITING_PRINTER_VALIDATION)
+        elif req.status in (
+            STATUS_AWAITING_PRINTER_VALIDATION,
+            STATUS_PRINTER_VALIDATED,
+            STATUS_PRINTER_NOT_VALIDATED,
+        ):
+            set_request_status(req, installation_type.printer_initial_status)
+
+    db.session.commit()
+
+    if printer_changed and installation_type.requires_validation:
+        manager_user = RegisterUser.query.filter_by(
+            username=req.account_manager_email
+        ).first()
+        dir_reg_recipient = manager_user.user_dir_reg if manager_user else None
+        record_url = url_for("requests.view_request", request_id=req.id, _external=True)
+        try:
+            sent = send_mail(
+                [dir_reg_recipient],
+                f"Validação de impressora pendente - Conta {req.account}",
+                "O pedido de instalação foi alterado e necessita de validação da impressora.\n\n"
+                f"Conta: {req.account}\n"
+                f"Cliente: {req.name}\n"
+                f"Gestor de Conta: {req.account_manager_email}\n"
+                f"Impressora: {req.printer_requested}\n\n"
+                f"Validar aqui:\n{record_url}",
+                cc_addresses=[req.account_assist],
+            )
+        except Exception:
+            current_app.logger.exception(
+                "Failed to send printer validation email for altered request %s", req.id
+            )
+            sent = False
+        if sent:
+            flash("Pedido atualizado; email de validação enviado.", "success")
+        else:
+            flash("Pedido atualizado, mas o email de validação não foi enviado.", "warning")
+    else:
+        flash("Gestor, técnico IT e impressora atualizados.", "success")
     return redirect(url_for("requests.view_request", request_id=req.id))
 
 
@@ -757,7 +909,21 @@ def validate_printer(request_id):
         flash("Não tem permissões para alterar a validação de impressora.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
 
-    decision = request.form.get("is_printer_validated")
+    decision = request.form.get("is_printer_validated", "").strip()
+    if decision == "":
+        if req.is_printer_validated is None:
+            flash("A validação da impressora já está pendente.", "info")
+            return redirect(url_for("requests.view_request", request_id=req.id))
+        if not g.user.is_master_admin:
+            flash("Apenas um administrador principal pode remover uma validação concluída.", "danger")
+            return redirect(url_for("requests.view_request", request_id=req.id))
+        req.is_printer_validated = None
+        req.printer_validation_changed_by = None
+        req.printer_validation_changed_at = None
+        set_request_status(req, STATUS_AWAITING_PRINTER_VALIDATION)
+        db.session.commit()
+        flash("Validação da impressora removida. O pedido voltou a aguardar validação.", "success")
+        return redirect(url_for("requests.view_request", request_id=req.id))
     if decision not in ["validated", "not_validated"]:
         flash("Selecione uma opção de validação.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
@@ -777,12 +943,13 @@ def validate_printer(request_id):
     if decision == "validated":
         send_mail(
             [req.account_it_email],
-            f"Impressora validada - Conta {req.account}",
+            f"JOLIE: Impressora validada - Conta {req.account}",
             "A impressora foi validada.\n\n"
             f"Conta: {req.account}\n"
             f"Cliente: {req.name}\n"
             f"Gestor de Conta: {req.account_manager_email}\n\n"
             f"Abrir pedido:\n{record_url}",
+            cc_addresses=[req.account_manager_email, req.account_assist],
         )
         flash(
             "Impressora validada. O pedido foi atualizado para IMPRESSORA VALIDADA e o técnico IT foi notificado.",
@@ -809,11 +976,17 @@ def validate_printer(request_id):
 @login_required
 def request_printer_pickup(request_id):
     req = RegisterRequest.query.get_or_404(request_id)
+    if record_is_locked(req, g.user):
+        flash("Este pedido está bloqueado.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
     if not can_register(g.user):
         flash("Sem permissao para solicitar a recolha.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
     if req.status in (STATUS_AWAITING_PRINTER_PICKUP, STATUS_PRINTER_COLLECTED):
         flash("A recolha já foi solicitada ou concluída.", "info")
+        return redirect(url_for("requests.view_request", request_id=req.id))
+    if req.status != STATUS_INSTALLED:
+        flash("A recolha só pode ser solicitada para pedidos com estado INSTALADO.", "warning")
         return redirect(url_for("requests.view_request", request_id=req.id))
     if request.form.get("confirm") != "yes":
         flash("Recolha nao confirmada.", "info")
@@ -885,7 +1058,11 @@ def confirm_printer_collected(request_id):
 @login_required
 def move_to_history(request_id):
     req = RegisterRequest.query.get_or_404(request_id)
-    if not can_administer(g.user) or req.status not in (STATUS_AWAITING_PRINTER_PICKUP, STATUS_PRINTER_COLLECTED):
+    if not can_administer(g.user) or req.status not in (
+        STATUS_AWAITING_PRINTER_PICKUP,
+        STATUS_PRINTER_COLLECTED,
+        STATUS_NOT_INSTALLED,
+    ):
         flash("Nao foi possivel mover o pedido para o historico.", "danger")
         return redirect(url_for("requests.view_request", request_id=request_id))
 

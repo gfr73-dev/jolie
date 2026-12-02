@@ -2,7 +2,7 @@
 {% block title %}Pedido {{ req.account }}{% endblock %}
 {% block content %}
 {% set can_admin = g.user.is_admin or g.user.is_master_admin %}
-{% set record_locked = req.status == 'IMPRESSORA RECOLHIDA' and not g.user.is_master_admin %}
+{% set record_locked = req.status in ['IMPRESSORA RECOLHIDA', 'NÃO INSTALADO'] and not g.user.is_master_admin %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h3 mb-0">Pedido {{ req.account }} - {{ req.name }}</h1>
   <a class="btn btn-outline-secondary" href="{{ url_for('requests.index') }}">Voltar</a>
@@ -115,6 +115,8 @@
               <span class="badge text-bg-info">{{ req.status }}</span>
             {% elif req.status == 'IMPRESSORA RECOLHIDA' %}
               <span class="badge text-bg-danger">{{ req.status }}</span>
+            {% elif req.status == 'NÃO INSTALADO' %}
+              <span class="badge text-bg-danger">{{ req.status }}</span>
             {% else %}
               <span class="badge text-bg-secondary">{{ req.status }}</span>
             {% endif %}
@@ -168,11 +170,11 @@
   </div>
 
   <div class="col-lg-4">
-    {% if (req.status not in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA'] and not record_locked and (g.user.is_can_register or can_admin)) or (can_admin and req.status in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA']) %}
+    {% if (req.status not in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA', 'NÃO INSTALADO'] and not record_locked and (g.user.is_can_register or can_admin)) or (can_admin and req.status in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA', 'NÃO INSTALADO']) %}
     <div class="card shadow-sm mb-3">
       <div class="card-header fw-semibold">Ações do Pedido</div>
       <div class="card-body d-flex flex-wrap gap-2">
-        {% if req.status not in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA'] and not record_locked and (g.user.is_can_register or can_admin) %}
+        {% if req.status == 'INSTALADO' and not record_locked and (g.user.is_can_register or can_admin) %}
         <form id="printerPickupForm" method="post" action="{{ url_for('requests.request_printer_pickup', request_id=req.id) }}">
           <input type="hidden" name="confirm" value="yes">
           <button class="btn btn-warning" type="button" data-bs-toggle="modal" data-bs-target="#confirmPickupModal">Recolher Impressora</button>
@@ -200,12 +202,73 @@
           <button class="btn btn-danger" type="submit">Impressora Recolhida</button>
         </form>
         {% endif %}
-        {% if can_admin and req.status in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA'] %}
+        {% if can_admin and req.status in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA', 'NÃO INSTALADO'] %}
         <form method="post" action="{{ url_for('requests.move_to_history', request_id=req.id) }}"
               onsubmit="return confirm('Mover este pedido para o histórico?');">
           <button class="btn btn-outline-secondary" type="submit">Mover para Histórico</button>
         </form>
         {% endif %}
+      </div>
+    </div>
+    {% endif %}
+    {% if (g.user.can_alter_printer or g.user.is_master_admin) and not record_locked %}
+    <div class="card shadow-sm mb-3">
+      <div class="card-header fw-semibold">Alterar dados da impressora</div>
+      <div class="card-body">
+        <p class="text-muted small">Atualize o gestor, o email do técnico IT e o tipo de impressora deste pedido.</p>
+        <button class="btn btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#alterPrinterModal">Alterar dados</button>
+      </div>
+    </div>
+    <div class="modal fade" id="alterPrinterModal" tabindex="-1" aria-labelledby="alterPrinterModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <form method="post" action="{{ url_for('requests.alter_request_printer', request_id=req.id) }}">
+            <div class="modal-header">
+              <h2 class="modal-title fs-5" id="alterPrinterModalLabel">Alterar dados da impressora</h2>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+              <div class="mb-3">
+                <label class="form-label" for="alter-account-manager">Gestor de Conta</label>
+                <select class="form-select" id="alter-account-manager" name="account_manager_id" required>
+                  {% set manager_match = namespace(found=false) %}
+                  {% for manager in account_managers %}
+                  {% if manager.account_manager_email == req.account_manager_email %}{% set manager_match.found = true %}{% endif %}
+                  <option value="{{ manager.id }}" {% if manager.account_manager_email == req.account_manager_email %}selected{% endif %}>{{ manager.account_manager }}</option>
+                  {% endfor %}
+                  {% if not manager_match.found %}<option value="__current__" selected>{{ req.account_manager }} (atual)</option>{% endif %}
+                </select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="alter-account-it">Técnico IT</label>
+                <select class="form-select" id="alter-account-it" name="account_it_id" required>
+                  <option value="">Escolha Técnico</option>
+                  {% set tech_match = namespace(found=false) %}
+                  {% for tech in techs %}
+                  {% if tech.tech_user_email == req.account_it_email %}{% set tech_match.found = true %}{% endif %}
+                  <option value="{{ tech.id }}" {% if tech.tech_user_email == req.account_it_email %}selected{% endif %}>{{ tech.tech_user_name }}</option>
+                  {% endfor %}
+                  {% if not tech_match.found %}<option value="__current__" selected>{{ req.account_it }} (atual)</option>{% endif %}
+                </select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="alter-installation-type">Tipo de instalação e impressora</label>
+                <select class="form-select" id="alter-installation-type" name="installation_type_id" required>
+                  {% set installation_match = namespace(found=false) %}
+                  {% for installation_type in installation_types %}
+                  {% if installation_type.printer_type == req.printer_requested and installation_type.installation_type == req.install_type %}{% set installation_match.found = true %}{% endif %}
+                  <option value="{{ installation_type.id }}" {% if installation_type.printer_type == req.printer_requested and installation_type.installation_type == req.install_type %}selected{% endif %}>{{ installation_type.label }}{% if installation_type.requires_validation %} | requer validação{% endif %}</option>
+                  {% endfor %}
+                  {% if not installation_match.found %}<option value="__current__" selected>{{ req.install_type }} - {{ req.printer_requested }} (atual)</option>{% endif %}
+                </select>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+              <button class="btn btn-primary" type="submit">Guardar alterações</button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
     {% endif %}

@@ -70,6 +70,7 @@
                         <div class="col-md-3"><input class="form-control" name="account_manager" placeholder="Nome do Gestor" required></div>
                         <div class="col-md-3"><input class="form-control" name="account_manager_email" placeholder="Email gestor" type="email" required></div>
                         <div class="col-md-3"><input class="form-control" name="account_manager_dir_reg_email" placeholder="Email direção regional" type="email" required></div>
+                        <div class="col-md-3"><input class="form-control" name="account_manager_assist_email" placeholder="Email assistente" type="email"></div>
                         <div class="col-md-2"><div class="form-check"><input class="form-check-input" type="checkbox" name="active" id="new_manager_active" checked><label class="form-check-label" for="new_manager_active">Ativo</label></div></div>
                         <div class="col-md-1"><button class="btn btn-primary w-100" type="submit">+</button></div>
                     </div>
@@ -80,13 +81,14 @@
         <div class="card shadow-sm">
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
-                    <thead class="table-light"><tr><th>Nome</th><th>Email</th><th>Direção Regional</th><th>Ativo</th><th class="text-end">Ações</th></tr></thead>
+                    <thead class="table-light"><tr><th>Nome</th><th>Email</th><th>Direção Regional</th><th>Email assistente</th><th>Ativo</th><th class="text-end">Ações</th></tr></thead>
                     <tbody>
                     {% for m in account_managers %}
                     <tr>
                         <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager" value="{{ m.account_manager }}" required></td>
                         <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager_email" value="{{ m.account_manager_email }}" type="email" required></td>
                         <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager_dir_reg_email" value="{{ m.account_manager_dir_reg_email }}" type="email" required></td>
+                        <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager_assist_email" value="{{ m.account_manager_assist_email or '' }}" type="email"></td>
                         <td><input class="form-check-input" form="manager-update-{{ m.id }}" type="checkbox" name="active" {% if m.active %}checked{% endif %}></td>
                         <td class="text-end">
                             <form id="manager-update-{{ m.id }}" method="post" action="{{ url_for('admin.update_account_manager', manager_id=m.id) }}" class="d-inline"></form>
@@ -244,6 +246,7 @@
                                 <label class="form-check"><input class="form-check-input" type="checkbox" name="is_master_admin"><span class="form-check-label">Admin principal</span></label>
                                 <label class="form-check"><input class="form-check-input" type="checkbox" name="is_dir_reg"><span class="form-check-label">Direção Regional</span></label>
                                 <label class="form-check"><input class="form-check-input" type="checkbox" name="is_can_register"><span class="form-check-label">Registar pedidos</span></label>
+                                <label class="form-check"><input class="form-check-input" type="checkbox" name="can_alter_printer"><span class="form-check-label">Alterar impressora</span></label>
                             </div>
                         </div>
                         <div class="col-md-1"><button class="btn btn-primary w-100" type="submit">+</button></div>
@@ -256,7 +259,7 @@
         <div class="card shadow-sm">
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
-                    <thead class="table-light"><tr><th>Email</th><th>Admin</th><th>Admin principal</th><th>Direção Regional</th><th>Registar pedidos</th><th>Ativo</th><th class="text-end">Ações</th></tr></thead>
+                    <thead class="table-light"><tr><th>Email</th><th>Admin</th><th>Admin principal</th><th>Direção Regional</th><th>Registar pedidos</th><th>Alterar impressora</th><th>Ativo</th><th class="text-end">Ações</th></tr></thead>
                     <tbody>
                     {% for u in users %}
                     <tr>
@@ -265,6 +268,7 @@
                         <td><input class="form-check-input" form="user-update-{{ u.id }}" type="checkbox" name="is_master_admin" {% if u.is_master_admin %}checked{% endif %} aria-label="Admin principal"></td>
                         <td><input class="form-check-input" form="user-update-{{ u.id }}" type="checkbox" name="is_dir_reg" {% if u.is_dir_reg %}checked{% endif %} aria-label="Direção Regional"></td>
                         <td><input class="form-check-input" form="user-update-{{ u.id }}" type="checkbox" name="is_can_register" {% if u.is_can_register %}checked{% endif %} aria-label="Registar pedidos"></td>
+                        <td><input class="form-check-input" form="user-update-{{ u.id }}" type="checkbox" name="can_alter_printer" {% if u.can_alter_printer %}checked{% endif %} aria-label="Alterar impressora"></td>
                         <td><input class="form-check-input" form="user-update-{{ u.id }}" type="checkbox" name="is_active" {% if u.is_active %}checked{% endif %} aria-label="Ativo"></td>
                         <td class="text-end text-nowrap">
                             <form id="user-update-{{ u.id }}" method="post" action="{{ url_for('admin.update_user', user_id=u.id) }}" class="d-inline"></form>
@@ -275,7 +279,7 @@
                         </td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="7" class="text-center text-muted py-4">Sem utilizadores.</td></tr>
+                    <tr><td colspan="8" class="text-center text-muted py-4">Sem utilizadores.</td></tr>
                     {% endfor %}
                     </tbody>
                 </table>

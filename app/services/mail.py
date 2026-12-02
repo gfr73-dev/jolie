@@ -40,8 +40,13 @@ class _DeadlineSMTP(smtplib.SMTP):
         return super().getreply()
 
 
-def send_mail(to_addresses, subject, body):
-    recipients = [addr for addr in to_addresses if addr]
+def send_mail(to_addresses, subject, body, cc_addresses=None):
+    recipients = list(dict.fromkeys(addr for addr in to_addresses if addr))
+    cc_recipients = list(
+        dict.fromkeys(
+            addr for addr in (cc_addresses or []) if addr and addr not in recipients
+        )
+    )
     if not recipients:
         log.info("Email skipped, no recipients. Subject=%s", subject)
         return False
@@ -54,6 +59,8 @@ def send_mail(to_addresses, subject, body):
     msg = EmailMessage()
     msg["From"] = current_app.config["MAIL_FROM"]
     msg["To"] = ", ".join(recipients)
+    if cc_recipients:
+        msg["Cc"] = ", ".join(cc_recipients)
     msg["Subject"] = subject
     msg.set_content(body)
 
@@ -66,7 +73,7 @@ def send_mail(to_addresses, subject, body):
             smtp.starttls()
         if current_app.config["SMTP_USER"]:
             smtp.login(current_app.config["SMTP_USER"], current_app.config["SMTP_PASSWORD"])
-        smtp.send_message(msg)
+        smtp.send_message(msg, to_addrs=recipients + cc_recipients)
     return True
 
 
