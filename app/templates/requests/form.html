@@ -131,7 +131,7 @@
   <div class="card mb-3">
     <div class="card-header fw-semibold">Contas associadas (opcional)</div>
     <div class="card-body">
-      <div class="input-group mb-2"><input id="associatedPrefix" class="form-control" maxlength="6" inputmode="numeric" placeholder="Prefixo de conta (6 dígitos)"><button class="btn btn-outline-primary" type="button" id="associatedLookup">Pesquisar contas</button></div>
+      <div class="d-flex align-items-center gap-2 mb-2"><input id="associatedPrefix" class="form-control" style="width: 9rem" maxlength="6" inputmode="numeric" placeholder="Prefixo de conta (6 dígitos)"><button class="btn btn-outline-primary text-nowrap" type="button" id="associatedLookup">Pesquisar contas</button></div>
       <div id="associatedResults" class="table-responsive"></div>
     </div>
   </div>
@@ -196,17 +196,6 @@
           name="time_schedule"
           type="time"
           value="{{ form_data.get('time_schedule', '') }}"
-        >
-      </div>
-
-      <div class="col-md-3">
-        <label class="form-label">Data Instalação</label>
-
-        <input
-          class="form-control"
-          name="install_date"
-          type="date"
-          value="{{ form_data.get('install_date', '') }}"
         >
       </div>
 
@@ -299,6 +288,7 @@
 
         <input
           class="form-control"
+          style="max-width: 9rem"
           name="envios_dia"
           value="{{ form_data.get('envios_dia', '') }}"
           required
@@ -307,10 +297,11 @@
 
 
       <div class="col-md-2">
-        <label class="form-label">Quantidade de impressoras</label>
+        <label class="form-label">Qtd Impressoras</label>
 
         <select
           class="form-select"
+          style="max-width: 6rem"
           name="printer_requested_qty"
         >
 

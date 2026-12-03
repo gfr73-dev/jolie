@@ -84,7 +84,7 @@
           <dd class="col-sm-9">
             {% if can_admin and not record_locked %}
             <div class="row g-2 align-items-center">
-              <div class="col-md-7">
+              <div class="col-md-10">
                 {% set installation_match = namespace(found=false) %}
                 <select form="requestEditForm" class="form-select form-select-sm" name="installation_type_id" aria-label="Tipo de instalação e impressora" required>
                   <option value="">Tipo de Impressora</option>
@@ -97,8 +97,8 @@
                   {% if not installation_match.found %}<option value="__current__" selected>{{ req.install_type }} - {{ req.printer_requested }} (atual)</option>{% endif %}
                 </select>
               </div>
-              <div class="col-md-5">
-                <select form="requestEditForm" class="form-select form-select-sm" name="printer_requested_qty" aria-label="Quantidade solicitada" required>
+              <div class="col-md-2">
+                <select form="requestEditForm" class="form-select form-select-sm" style="max-width: 6rem" name="printer_requested_qty" aria-label="Quantidade solicitada" required>
                   {% if req.printer_requested_qty|string not in quantities %}<option value="{{ req.printer_requested_qty }}" selected>{{ req.printer_requested_qty }} (atual)</option>{% endif %}
                   {% for quantity in quantities %}
                   <option value="{{ quantity }}" {% if quantity == req.printer_requested_qty|string %}selected{% endif %}>{{ quantity }}</option>
@@ -112,22 +112,12 @@
             {% endif %}
           </dd>
 
-          {% if req.requires_printer_validation %}
-          <dt class="col-sm-3">Validação da impressora</dt>
+          <dt class="col-sm-3">Volumes por dia</dt>
           <dd class="col-sm-9">
-            {% if (can_admin or g.user.is_dir_reg) and not record_locked %}
-            <form class="d-flex align-items-center gap-2" method="post" action="{{ url_for('requests.validate_printer', request_id=req.id) }}">
-              <select class="form-select form-select-sm w-auto" name="is_printer_validated" {% if req.is_printer_validated and not g.user.is_master_admin %}disabled{% endif %}>
-                <option value="" {% if not req.is_printer_validated %}selected{% endif %}>Pendente</option>
-                <option value="validated" {% if req.is_printer_validated == 'validated' %}selected{% endif %}>Impressora validada</option>
-                <option value="not_validated" {% if req.is_printer_validated == 'not_validated' %}selected{% endif %}>Impressora não validada</option>
-              </select>
-              <button class="btn btn-sm btn-warning text-nowrap" type="submit" {% if req.is_printer_validated and not g.user.is_master_admin %}disabled{% endif %}>Guardar validação</button>
-            </form>
-            {% else %}<span>{{ req.validation_label() }}</span>{% endif %}
-            {% if req.is_printer_validated %}<span class="text-muted small ms-2">{{ req.printer_validation_changed_by }} · {{ req.printer_validation_changed_at }}</span>{% endif %}
+            {% if can_admin and not record_locked %}
+            <input form="requestEditForm" class="form-control form-control-sm" style="max-width: 9rem" name="envios_dia" value="{{ req.envios_dia or '' }}" maxlength="60" aria-label="Volumes por dia">
+            {% else %}{{ req.envios_dia or '' }}{% endif %}
           </dd>
-          {% endif %}
 
           <dt class="col-sm-3">Status</dt>
           <dd class="col-sm-9">
@@ -153,7 +143,7 @@
         {% if can_admin and not record_locked %}<input form="requestEditForm" type="hidden" name="associated_account_data" id="associatedAccountData" value="[]">{% endif %}
         <div id="associatedAccountsArea">
         {% if can_admin and not record_locked %}
-          <div class="input-group mb-3"><input id="associatedPrefix" class="form-control" maxlength="6" inputmode="numeric" placeholder="Prefixo de conta (6 dígitos)"><button class="btn btn-outline-primary" type="button" id="associatedLookup">Pesquisar contas</button></div>
+          <div class="d-flex align-items-center gap-2 mb-3"><input id="associatedPrefix" class="form-control" style="width: 9rem" maxlength="6" inputmode="numeric" placeholder="Prefixo de conta (6 dígitos)"><button class="btn btn-outline-primary text-nowrap" type="button" id="associatedLookup">Pesquisar contas</button></div>
           <div id="associatedResults" class="table-responsive mb-3"></div>
         {% endif %}
         <div id="associatedSelected">
@@ -187,6 +177,24 @@
   </div>
 
   <div class="col-lg-4">
+    {% if req.requires_printer_validation %}
+    <div class="card shadow-sm mb-3">
+      <div class="card-header fw-semibold">Validação da impressora</div>
+      <div class="card-body">
+        {% if (can_admin or g.user.is_dir_reg) and not record_locked %}
+        <form class="d-flex align-items-center gap-2 flex-wrap" method="post" action="{{ url_for('requests.validate_printer', request_id=req.id) }}">
+          <select class="form-select form-select-sm w-auto" name="is_printer_validated" {% if req.is_printer_validated and not g.user.is_master_admin %}disabled{% endif %}>
+            <option value="" {% if not req.is_printer_validated %}selected{% endif %}>Pendente</option>
+            <option value="validated" {% if req.is_printer_validated == 'validated' %}selected{% endif %}>Impressora validada</option>
+            <option value="not_validated" {% if req.is_printer_validated == 'not_validated' %}selected{% endif %}>Impressora não validada</option>
+          </select>
+          <button class="btn btn-sm btn-warning text-nowrap" type="submit" {% if req.is_printer_validated and not g.user.is_master_admin %}disabled{% endif %}>Guardar validação</button>
+        </form>
+        {% else %}<span>{{ req.validation_label() }}</span>{% endif %}
+        {% if req.is_printer_validated %}<div class="text-muted small mt-2">{{ req.printer_validation_changed_by }} · {{ req.printer_validation_changed_at }}</div>{% endif %}
+      </div>
+    </div>
+    {% endif %}
     {% if (req.status not in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA', 'NÃO INSTALADO'] and not record_locked and (g.user.is_can_register or can_admin)) or (can_admin and req.status in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA', 'NÃO INSTALADO']) %}
     <div class="card shadow-sm mb-3">
       <div class="card-header fw-semibold">Ações do Pedido</div>
@@ -272,6 +280,10 @@
                   {% if not installation_match.found %}<option value="__current__" selected>{{ req.install_type }} - {{ req.printer_requested }} (atual)</option>{% endif %}
                 </select>
               </div>
+              <div class="mb-3">
+                <label class="form-label" for="alter-envios-dia">Volumes por dia</label>
+                <input class="form-control" id="alter-envios-dia" name="envios_dia" value="{{ req.envios_dia or '' }}" maxlength="60">
+              </div>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -314,7 +326,7 @@
 
           <div class="mb-3">
             <label class="form-label">Data Instalação</label>
-            <input form="requestEditForm" class="form-control" name="install_date" type="date" value="{{ req.install_date.isoformat() if req.install_date else '' }}" {% if not can_admin or record_locked %}readonly{% endif %}>
+            <input form="requestEditForm" class="form-control" name="install_date" type="date" value="{{ req.install_date.isoformat() if req.install_date else '' }}" {% if not g.user.is_master_admin or record_locked %}readonly{% endif %}>
           </div>
 
       </div>

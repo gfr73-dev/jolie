@@ -4,7 +4,7 @@ import json
 import csv
 import io
 from html import escape
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from flask import (
     Blueprint,
     abort,
@@ -494,7 +494,12 @@ def create_request():
             docuid=uuid.uuid4().hex,
             qty=request.form.get("qty", "1"),
             createdby=g.user.username,
-            install_date=parse_date(request.form.get("install_date")),
+            install_date=(
+                date.today()
+                if installation_type.printer_initial_status == STATUS_INSTALLED
+                and not installation_type.requires_validation
+                else None
+            ),
             date_schedule=parse_date(request.form.get("date_schedule")),
             time_schedule=parse_time(request.form.get("time_schedule")),
             status=installation_type.printer_initial_status,
@@ -631,6 +636,7 @@ def view_request(request_id):
             phn = request.form.get("phn", "").strip()
             email = request.form.get("email", "").strip().lower()
             quantity = request.form.get("printer_requested_qty", "").strip()
+            envios_dia = request.form.get("envios_dia", req.envios_dia or "").strip()
 
             if not keep_current_manager and not manager:
                 flash("Selecione um gestor de conta ativo.", "danger")
@@ -646,6 +652,9 @@ def view_request(request_id):
                 return redirect(url_for("requests.view_request", request_id=req.id))
             if len(contact) > 160 or len(phn) > 80 or len(email) > 255:
                 flash("Um ou mais campos de contacto excedem o tamanho permitido.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
+            if len(envios_dia) > 60:
+                flash("O campo volumes por dia excede o tamanho permitido.", "danger")
                 return redirect(url_for("requests.view_request", request_id=req.id))
             if email and "@" not in email:
                 flash("Indique um endereço de email válido.", "danger")
@@ -725,7 +734,11 @@ def view_request(request_id):
             req.phn = phn
             req.email = email or None
             req.printer_requested_qty = quantity
-            req.install_date = parse_date(request.form.get("install_date"))
+            req.envios_dia = envios_dia or req.envios_dia or ""
+            if req.status == STATUS_INSTALLED and previous_status != STATUS_INSTALLED:
+                req.install_date = date.today()
+            elif g.user.is_master_admin:
+                req.install_date = parse_date(request.form.get("install_date"))
             req.date_schedule = parse_date(request.form.get("date_schedule"))
             req.time_schedule = parse_time(request.form.get("time_schedule"))
             req.account_it_support = empty_to_none(
@@ -1009,6 +1022,7 @@ def alter_request_printer(request_id):
         if not keep_installation_type
         else None
     )
+    envios_dia = request.form.get("envios_dia", req.envios_dia or "").strip()
     if not keep_manager and not manager:
         flash("Selecione um gestor de conta ativo.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
@@ -1017,6 +1031,9 @@ def alter_request_printer(request_id):
         return redirect(url_for("requests.view_request", request_id=req.id))
     if not keep_tech and not tech:
         flash("Selecione um técnico IT válido.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
+    if len(envios_dia) > 60:
+        flash("O campo volumes por dia excede o tamanho permitido.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
 
     if manager:
@@ -1027,6 +1044,7 @@ def alter_request_printer(request_id):
     if tech:
         req.account_it = tech.tech_user_name
         req.account_it_email = tech.tech_user_email
+    req.envios_dia = envios_dia or req.envios_dia or ""
 
     printer_changed = bool(
         installation_type
