@@ -47,6 +47,7 @@ content %}
           <th>Localidade</th>
           <th>Gestor</th>
           <th>Impressora</th>
+          <th>Criação</th>
           <th>Status</th>
           <th></th>
         </tr>
@@ -59,6 +60,7 @@ content %}
           <td>{{ req.zip }} {{ req.city }}</td>
           <td>{{ req.account_manager }}</td>
           <td>{{ req.printer_requested }}</td>
+          <td class="text-nowrap">{{ req.creation.strftime('%Y-%m-%d %H:%M') }}</td>
           <td>
               {% if req.status == 'INSTALADO' %}
                   <span class="badge text-bg-success">{{ req.status }}</span>

@@ -68,7 +68,7 @@
 <div class="card shadow-sm">
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">
-      <thead class="table-light"><tr><th>Conta</th><th>Nome</th><th>Localidade</th><th>Gestor</th><th>Instalação</th><th>Impressora</th><th>Status</th><th></th></tr></thead>
+      <thead class="table-light"><tr><th>Conta</th><th>Nome</th><th>Localidade</th><th>Gestor</th><th>Instalação</th><th>Impressora</th><th>Criação</th><th>Status</th><th></th></tr></thead>
       <tbody>
         {% for req in requests %}
         <tr>
@@ -78,10 +78,11 @@
           <td>{{ req.account_manager }}</td>
           <td>{{ req.install_type or '' }}</td>
           <td>{{ req.printer_requested }}</td>
+          <td class="text-nowrap">{{ req.creation.strftime('%Y-%m-%d %H:%M') }}</td>
           <td><span class="badge text-bg-secondary">{{ req.status }}</span></td>
           <td><a class="btn btn-sm btn-outline-primary" href="{{ url_for('requests.view_request', request_id=req.id) }}">Abrir</a></td>
         </tr>
-        {% else %}<tr><td colspan="8" class="text-center text-muted py-4">Sem pedidos para apresentar.</td></tr>{% endfor %}
+        {% else %}<tr><td colspan="9" class="text-center text-muted py-4">Sem pedidos para apresentar.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

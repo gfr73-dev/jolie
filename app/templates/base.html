@@ -23,6 +23,7 @@
         {% if g.user.is_master_admin %}<li class="nav-item"><a class="nav-link" href="{{ url_for('admin.dashboard') }}">Admin</a></li>{% endif %}
       </ul>
       <span class="navbar-text me-3">{{ g.user.username }}</span>
+      <a class="btn btn-outline-light btn-sm me-2" href="{{ url_for('auth.change_password') }}">Alterar password</a>
       <a class="btn btn-outline-light btn-sm" href="{{ url_for('auth.logout') }}">Logout</a>
       {% endif %}
     </div>

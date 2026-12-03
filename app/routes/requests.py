@@ -228,7 +228,10 @@ def index():
                 RegisterRequest.city.ilike(f"%{search}%"),
             )
         )
-    query = query.order_by(RegisterRequest.account.asc())
+    if not status_filter and not search:
+        query = query.order_by(RegisterRequest.account.asc())
+    else:
+        query = query.order_by(RegisterRequest.creation.desc(), RegisterRequest.id.desc())
 
     pagination = query.paginate(page=page, per_page=25, error_out=False)
 
@@ -300,7 +303,7 @@ def search_export():
     if to_date:
         query = query.filter(RegisterRequest.creation < datetime.combine(to_date + timedelta(days=1), datetime.min.time()))
 
-    query = query.order_by(RegisterRequest.account.asc())
+    query = query.order_by(RegisterRequest.creation.desc(), RegisterRequest.id.desc())
     if request.args.get("export") == "csv":
         output = io.StringIO(newline="")
         writer = csv.writer(output, delimiter=";", lineterminator="\r\n")
@@ -847,7 +850,7 @@ def view_request(request_id):
             if req.is_printer_validated == "validated":
                 send_mail(
                     [req.account_it_email],
-                    f"Impressora validada - Conta {req.account}",
+                    f"JOLIE: Impressora validada - Conta {req.account}",
                     "A impressora foi validada.\n\n"
                     f"Conta: {req.account}\nCliente: {req.name}\n"
                     f"Gestor de Conta: {req.account_manager_email}\n\nAbrir pedido:\n{record_url}",
@@ -856,7 +859,7 @@ def view_request(request_id):
             elif req.is_printer_validated == "not_validated":
                 send_mail(
                     [req.account_it_email, req.account_manager_email, req.account_assist],
-                    f"Impressora não validada - Conta {req.account}",
+                    f"JOLIE: Impressora não validada - Conta {req.account}",
                     "A impressora não foi validada.\n\n"
                     f"Conta: {req.account}\nCliente: {req.name}\n"
                     f"Gestor de Conta: {req.account_manager_email}\n\nAbrir pedido:\n{record_url}",
@@ -1109,7 +1112,7 @@ def validation_queue():
             RegisterRequest.requires_printer_validation.is_(True),
             RegisterRequest.is_printer_validated.is_(None),
         )
-        .order_by(RegisterRequest.creation.desc())
+        .order_by(RegisterRequest.creation.desc(), RegisterRequest.id.desc())
         .all()
     )
     return render_template("requests/validation_queue.html", requests=rows)
@@ -1193,7 +1196,7 @@ def validate_printer(request_id):
         try:
             email_sent = send_mail(
                 [req.account_it_email, req.account_manager_email, req.account_assist],
-                f"Impressora não validada - Conta {req.account}",
+                f"JOLIE: Impressora NÃO validada - Conta {req.account}",
                 "A impressora não foi validada.\n\n"
                 f"Conta: {req.account}\n"
                 f"Cliente: {req.name}\n"
