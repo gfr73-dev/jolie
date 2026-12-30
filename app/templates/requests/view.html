@@ -38,25 +38,37 @@
             {% else %}{{ req.contact }} | {{ req.phn }} | {{ req.email or '' }}{% endif %}
           </dd>
 
-          <dt class="col-sm-3">Gestor</dt>
+          <dt class="col-sm-3">Conta comercial</dt>
           <dd class="col-sm-9">
+            <div class="row g-2">
+              <div class="col-md-6">
+                <div class="form-label small mb-1">Gestor de Conta</div>
             {% if can_admin and not record_locked %}
-            {% set manager_match = namespace(found=false, email_found=false) %}
-            {% for manager in account_managers %}
-              {% if manager.account_manager_email == req.account_manager_email %}{% set manager_match.email_found = true %}{% endif %}
-            {% endfor %}
-            <select form="requestEditForm" class="form-select form-select-sm" name="account_manager_id" aria-label="Gestor de conta" required>
+            {% set manager_match = namespace(found=false) %}
+            <select form="requestEditForm" id="viewAccountManager" class="form-select form-select-sm" name="account_manager_id" aria-label="Gestor de conta" required>
               <option value="">Escolha o Gestor</option>
               {% for manager in account_managers %}
-              {% set manager_selected = manager.account_manager_email == req.account_manager_email or (not manager_match.email_found and not manager_match.found and manager.account_manager == req.account_manager) %}
+              {% set manager_selected = (manager.account_manager_email|lower) == ((req.account_manager_email or '')|lower) %}
               {% if manager_selected %}
                 {% set manager_match.found = true %}
               {% endif %}
-              <option value="{{ manager.id }}" {% if manager_selected %}selected{% endif %}>{{ manager.account_manager }}</option>
+              <option value="{{ manager.id }}" data-assistants="{{ manager.account_manager_assist_email or '' }}" {% if manager_selected %}selected{% endif %}>{{ manager.account_manager }}</option>
               {% endfor %}
-              {% if not manager_match.found %}<option value="__current__" selected>{{ req.account_manager }} (atual)</option>{% endif %}
+              {% if not manager_match.found %}<option value="__current__" data-assistants="{{ req.account_assist or '' }}" selected>{{ req.account_manager }} (atual)</option>{% endif %}
             </select>
             {% else %}{{ req.account_manager }} <> {{ req.account_manager_email or '' }}{% endif %}
+              </div>
+              <div class="col-md-6">
+                <div class="form-label small mb-1">Assistente Comercial</div>
+            {% if can_admin and not record_locked %}
+            <div class="dropdown" data-assistant-picker data-manager-id="viewAccountManager" data-form-id="requestEditForm" data-selected='{{ request_assistants|tojson }}'>
+              <button class="btn btn-sm btn-outline-secondary dropdown-toggle w-100 text-start" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" data-picker-button>Selecionar assistentes</button>
+              <div class="dropdown-menu w-100 p-2" style="max-height: 16rem; overflow-y: auto;" data-picker-options></div>
+              <div class="form-text text-danger" role="alert" data-picker-warning hidden></div>
+            </div>
+            {% else %}{{ request_assistants|join('; ') or 'Sem assistente associado' }}{% endif %}
+              </div>
+            </div>
           </dd>
 
           <dt class="col-sm-3">Técnico IT</dt>
@@ -253,11 +265,20 @@
                 <select class="form-select" id="alter-account-manager" name="account_manager_id" required>
                   {% set manager_match = namespace(found=false) %}
                   {% for manager in account_managers %}
-                  {% if manager.account_manager_email == req.account_manager_email %}{% set manager_match.found = true %}{% endif %}
-                  <option value="{{ manager.id }}" {% if manager.account_manager_email == req.account_manager_email %}selected{% endif %}>{{ manager.account_manager }}</option>
+                  {% set manager_selected = (manager.account_manager_email|lower) == ((req.account_manager_email or '')|lower) %}
+                  {% if manager_selected %}{% set manager_match.found = true %}{% endif %}
+                  <option value="{{ manager.id }}" data-assistants="{{ manager.account_manager_assist_email or '' }}" {% if manager_selected %}selected{% endif %}>{{ manager.account_manager }}</option>
                   {% endfor %}
-                  {% if not manager_match.found %}<option value="__current__" selected>{{ req.account_manager }} (atual)</option>{% endif %}
+                  {% if not manager_match.found %}<option value="__current__" data-assistants="{{ req.account_assist or '' }}" selected>{{ req.account_manager }} (atual)</option>{% endif %}
                 </select>
+              </div>
+              <div class="mb-3">
+                <label class="form-label">Assistente Comercial</label>
+                <div class="dropdown" data-assistant-picker data-manager-id="alter-account-manager" data-selected='{{ request_assistants|tojson }}'>
+                  <button class="btn btn-outline-secondary dropdown-toggle w-100 text-start" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" data-picker-button>Selecionar assistentes</button>
+                  <div class="dropdown-menu w-100 p-2" style="max-height: 16rem; overflow-y: auto;" data-picker-options></div>
+                  <div class="form-text text-danger" role="alert" data-picker-warning hidden></div>
+                </div>
               </div>
               <div class="mb-3">
                 <label class="form-label" for="alter-account-it">Técnico IT</label>
@@ -403,4 +424,5 @@ requestEditForm.addEventListener('submit', () => {
 });
 </script>
 {% endif %}
+<script src="{{ url_for('static', filename='js/account-assist-picker.js') }}"></script>
 {% endblock %}

@@ -70,6 +70,21 @@ def apply_account_manager(req, manager):
     req.account_dir_reg = manager.account_manager_dir_reg_email
 
 
+def selected_account_assistants(manager, current_request=None):
+    available = split_email_addresses(manager.account_manager_assist_email if manager else None)
+    same_manager = current_request and (
+        manager is None or (manager.account_manager_email or "").casefold()
+        == (current_request.account_manager_email or "").casefold()
+    )
+    if same_manager:
+        available += split_email_addresses(current_request.account_assist)
+    allowed = {email.casefold(): email for email in split_email_addresses(available)}
+    selected = split_email_addresses(request.form.getlist("account_assist"))
+    if not selected or any(email.casefold() not in allowed for email in selected):
+        return None
+    return "; ".join(allowed[email.casefold()] for email in selected)
+
+
 def can_change_request_status(user, req):
     user_email = (getattr(user, "username", "") or "").strip().casefold()
     tech_email = (req.account_it_email or "").strip().casefold()
@@ -492,18 +507,12 @@ def create_request():
                 "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
             )
 
-        available_assistants = {
-            email.casefold(): email for email in split_email_addresses(manager.account_manager_assist_email)
-        }
-        selected_assistants = split_email_addresses(request.form.getlist("account_assist"))
-        if not selected_assistants or any(
-            email.casefold() not in available_assistants for email in selected_assistants
-        ):
+        account_assist = selected_account_assistants(manager)
+        if not account_assist:
             flash("Selecione pelo menos um assistente comercial associado ao gestor de conta.", "danger")
             return render_template(
                 "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
             )
-        account_assist = "; ".join(available_assistants[email.casefold()] for email in selected_assistants)
 
         tech = selected_tech(request.form.get("account_it_id"))
         if not tech:
@@ -692,6 +701,10 @@ def view_request(request_id):
             if not keep_current_manager and not manager:
                 flash("Selecione um gestor de conta ativo.", "danger")
                 return redirect(url_for("requests.view_request", request_id=req.id))
+            account_assist = selected_account_assistants(manager, req)
+            if not account_assist:
+                flash("Selecione pelo menos um assistente comercial associado ao gestor de conta.", "danger")
+                return redirect(url_for("requests.view_request", request_id=req.id))
             if not keep_current_tech and not tech:
                 flash("Selecione um técnico IT.", "danger")
                 return redirect(url_for("requests.view_request", request_id=req.id))
@@ -746,6 +759,7 @@ def view_request(request_id):
 
             if manager:
                 apply_account_manager(req, manager)
+            req.account_assist = account_assist
             if tech:
                 req.account_it = tech.tech_user_name
                 req.account_it_email = tech.tech_user_email
@@ -920,7 +934,8 @@ def view_request(request_id):
         "requests/view.html", req=req, associated_accounts=associated_accounts,
         associated_claims=associated_claims,
         can_change_status=can_change_request_status(g.user, req),
-        status_locked=request_status_is_locked(req, g.user), **catalogs
+        status_locked=request_status_is_locked(req, g.user),
+        request_assistants=split_email_addresses(req.account_assist), **catalogs
     )
 
 
@@ -1126,6 +1141,10 @@ def alter_request_printer(request_id):
     if not keep_manager and not manager:
         flash("Selecione um gestor de conta ativo.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
+    account_assist = selected_account_assistants(manager, req)
+    if not account_assist:
+        flash("Selecione pelo menos um assistente comercial associado ao gestor de conta.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
     if not keep_installation_type and not installation_type:
         flash("Selecione um tipo de instalação e impressora válido.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
@@ -1138,6 +1157,7 @@ def alter_request_printer(request_id):
 
     if manager:
         apply_account_manager(req, manager)
+    req.account_assist = account_assist
     if tech:
         req.account_it = tech.tech_user_name
         req.account_it_email = tech.tech_user_email
