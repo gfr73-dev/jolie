@@ -8,6 +8,7 @@
 
 <form method="post" id="requestForm" class="needs-validation">
   <input type="hidden" name="associated_account_data" id="associatedAccountData" value="[]">
+  <input type="hidden" name="account_assist_selection_present" value="1">
 
   <div class="card mb-3">
     <div class="card-header fw-semibold">Conta e dados AS400</div>
@@ -208,7 +209,7 @@
 
     <div class="card-body row g-3">
 
-      <div class="col-md-4">
+      <div class="col-xl-3 col-md-6">
         <label class="form-label">Tipo de Instalação / Impressora</label>
 
         <select
@@ -233,11 +234,12 @@
       </div>
 
 
-      <div class="col-md-4">
-        <label class="form-label">Gestor de Conta</label>
+      <div class="col-xl-3 col-md-6">
+        <label class="form-label" for="accountManager">Gestor de Conta</label>
 
         <select
           class="form-select"
+          id="accountManager"
           name="account_manager_id"
           required
         >
@@ -246,6 +248,7 @@
           {% for m in account_managers %}
           <option
             value="{{ m.id }}"
+            data-assistants="{{ m.account_manager_assist_email or '' }}"
             {% if form_data.get('account_manager_id') == m.id|string %}
               selected
             {% endif %}
@@ -258,7 +261,16 @@
       </div>
 
 
-      <div class="col-md-4">
+      <div class="col-xl-3 col-md-6">
+        <label class="form-label" for="assistantPicker">Assistente Comercial</label>
+        <div class="dropdown">
+          <button class="btn btn-outline-secondary dropdown-toggle w-100 text-start" type="button" id="assistantPicker" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" disabled>Selecione o gestor</button>
+          <div class="dropdown-menu w-100 p-2" id="assistantOptions" aria-labelledby="assistantPicker" style="max-height: 16rem; overflow-y: auto;"></div>
+        </div>
+        <div id="assistantWarning" class="form-text text-danger" role="alert" hidden></div>
+      </div>
+
+      <div class="col-xl-3 col-md-6">
         <label class="form-label">Técnico IT instalação</label>
 
         <select
@@ -345,7 +357,56 @@
 
 
   <script>
-    document.getElementById("requestForm").addEventListener("submit", function () {
+    const managerPicker = document.getElementById('accountManager');
+    const assistantPicker = document.getElementById('assistantPicker');
+    const assistantOptions = document.getElementById('assistantOptions');
+    const assistantWarning = document.getElementById('assistantWarning');
+    const restoreAssistants = {{ (form_data.getlist('account_assist') if form_data.getlist is defined else [])|tojson }};
+    const hasAssistantSubmission = {{ (form_data.get('account_assist_selection_present') == '1')|tojson }};
+
+    function updateAssistantSummary() {
+      const selected = assistantOptions.querySelectorAll('input:checked').length;
+      const total = assistantOptions.querySelectorAll('input').length;
+      assistantPicker.textContent = total ? `${selected} de ${total} selecionados` :
+        (managerPicker.value ? 'Sem assistentes associados' : 'Selecione o gestor');
+      assistantPicker.disabled = !total;
+      assistantWarning.hidden = selected > 0 || !managerPicker.value;
+      assistantWarning.textContent = total ? 'Selecione pelo menos um assistente comercial.' :
+        'Este gestor não tem assistentes comerciais associados.';
+    }
+
+    function renderAssistants(restore) {
+      assistantOptions.replaceChildren();
+      const addresses = (managerPicker.selectedOptions[0]?.dataset.assistants || '')
+        .split(/[;,]/).map(value => value.trim()).filter(Boolean);
+      const seen = new Set();
+      addresses.forEach((email, index) => {
+        const key = email.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        const row = document.createElement('div');
+        row.className = 'form-check';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox'; checkbox.className = 'form-check-input';
+        checkbox.name = 'account_assist'; checkbox.value = email; checkbox.id = `assistant-${index}`;
+        checkbox.checked = !restore || restoreAssistants.some(value => value.toLowerCase() === key);
+        checkbox.addEventListener('change', updateAssistantSummary);
+        const label = document.createElement('label');
+        label.className = 'form-check-label text-break'; label.htmlFor = checkbox.id; label.textContent = email;
+        row.append(checkbox, label); assistantOptions.append(row);
+      });
+      updateAssistantSummary();
+    }
+    managerPicker.addEventListener('change', () => renderAssistants(false));
+    renderAssistants(hasAssistantSubmission);
+
+    document.getElementById("requestForm").addEventListener("submit", function (event) {
+      if (!assistantOptions.querySelector('input:checked')) {
+        event.preventDefault();
+        assistantWarning.hidden = false;
+        if (!assistantPicker.disabled) assistantPicker.focus();
+        return;
+      }
 
       document.getElementById("gravarBtn").disabled = true;
 

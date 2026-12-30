@@ -29,7 +29,7 @@ def dashboard():
             InstallationType.installation_type,
             InstallationType.printer_type,
         ).all(),
-        statuses=InstallStatus.query.order_by(InstallStatus.id).all(),
+        statuses=InstallStatus.query.order_by(InstallStatus.status.asc()).all(),
         techs=RegisterItTech.query.order_by(RegisterItTech.tech_user_name).all(),
         users=RegisterUser.query.order_by(RegisterUser.username).all(),
         account_managers=AccountManager.query.order_by(

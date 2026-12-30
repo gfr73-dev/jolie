@@ -83,6 +83,9 @@ content %}
               {% elif req.status == 'IMPRESSORA RECOLHIDA' %}
                   <span class="badge text-bg-danger">{{ req.status }}</span>
 
+              {% elif req.status == 'IMPRESSORA ENVIADA' %}
+                  <span class="badge text-bg-primary">{{ req.status }}</span>
+
               {% else %}
                   <span class="badge text-bg-secondary">{{ req.status }}</span>
               {% endif %}

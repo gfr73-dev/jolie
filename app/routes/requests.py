@@ -33,7 +33,7 @@ from app.models import (
 )
 from app.services.session import login_required
 from app.services.as400 import lookup_account, lookup_associated_accounts
-from app.services.mail import send_mail, send_html_mail
+from app.services.mail import send_mail, send_html_mail, split_email_addresses
 from app.services.normalizers import (
     parse_date,
     parse_time,
@@ -48,6 +48,7 @@ ACCOUNT_RE = re.compile(r"^\d{8}$")
 ASSOCIATED_ACCOUNT_RE = re.compile(r"^\d{8}$")
 STATUS_AWAITING_PRINTER_PICKUP = "AGUARDA RECOLHA IMPRESSORA"
 STATUS_PRINTER_COLLECTED = "IMPRESSORA RECOLHIDA"
+STATUS_PRINTER_SENT = "IMPRESSORA ENVIADA"
 STATUS_INSTALLED = "INSTALADO"
 STATUS_NOT_INSTALLED = "NÃO INSTALADO"
 
@@ -60,8 +61,36 @@ def can_administer(user):
     return bool(user and (user.is_admin or user.is_master_admin))
 
 
+def apply_account_manager(req, manager):
+    same_manager = (req.account_manager_email or "").casefold() == (manager.account_manager_email or "").casefold()
+    req.account_manager = manager.account_manager
+    req.account_manager_email = manager.account_manager_email
+    if not same_manager:
+        req.account_assist = manager.account_manager_assist_email
+    req.account_dir_reg = manager.account_manager_dir_reg_email
+
+
+def can_change_request_status(user, req):
+    user_email = (getattr(user, "username", "") or "").strip().casefold()
+    tech_email = (req.account_it_email or "").strip().casefold()
+    return bool(user and (user.is_master_admin or (user_email and user_email == tech_email)))
+
+
 def record_is_locked(req, user):
-    return req.status in (STATUS_PRINTER_COLLECTED, STATUS_NOT_INSTALLED) and not user.is_master_admin
+    return req.status in (
+        STATUS_PRINTER_COLLECTED,
+        STATUS_NOT_INSTALLED,
+        STATUS_PRINTER_SENT,
+    ) and not user.is_master_admin
+
+
+def request_status_is_locked(req, user):
+    if not record_is_locked(req, user):
+        return False
+    return not (
+        can_change_request_status(user, req)
+        and req.status in (STATUS_INSTALLED, STATUS_PRINTER_SENT)
+    )
 
 STATUS_AWAITING_PRINTER_VALIDATION = "Aguarda Validação Impressora"
 STATUS_PRINTER_VALIDATED = "IMPRESSORA VALIDADA"
@@ -164,7 +193,9 @@ def get_catalogs():
         "installation_types": InstallationType.query.order_by(
             InstallationType.installation_type, InstallationType.printer_type
         ).all(),
-        "statuses": InstallStatus.query.order_by(InstallStatus.id).all(),
+        "statuses": InstallStatus.query.filter_by(active=True)
+        .order_by(InstallStatus.status.asc())
+        .all(),
         "techs": RegisterItTech.query.order_by(RegisterItTech.tech_user_name).all(),
         "account_managers": AccountManager.query.filter_by(active=True)
         .order_by(AccountManager.account_manager_email)
@@ -241,7 +272,9 @@ def index():
         pagination=pagination,
         search=search,
         status_filter=status_filter,
-        statuses=InstallStatus.query.order_by(InstallStatus.id).all(),
+        statuses=InstallStatus.query.filter_by(active=True)
+        .order_by(InstallStatus.status.asc())
+        .all(),
     )
 
 
@@ -320,7 +353,9 @@ def search_export():
         return response
 
     pagination = query.paginate(page=request.args.get("page", 1, type=int), per_page=50, error_out=False)
-    statuses = InstallStatus.query.order_by(InstallStatus.id).all()
+    statuses = InstallStatus.query.filter_by(active=True).order_by(
+        InstallStatus.status.asc()
+    ).all()
     install_types = [row[0] for row in db.session.query(RegisterRequest.install_type).filter(
         RegisterRequest.install_type.isnot(None), RegisterRequest.install_type != ""
     ).distinct().order_by(RegisterRequest.install_type).all()]
@@ -438,7 +473,7 @@ def create_request():
         if RegisterRequest.query.filter_by(account=account).first():
             flash("Conta já instalada", "warning")
             return render_template(
-                "requests/form.html", mode="create", req=None, **catalogs
+                "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
             )
 
         installation_type = InstallationType.query.get(
@@ -447,21 +482,34 @@ def create_request():
         if not installation_type:
             flash("Selecione o tipo de instalação/impressora.", "danger")
             return render_template(
-                "requests/form.html", mode="create", req=None, **catalogs
+                "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
             )
 
         manager = AccountManager.query.get(request.form.get("account_manager_id"))
         if not manager or not manager.active:
             flash("Não selecionou o Gestor de Conta.", "danger")
             return render_template(
-                "requests/form.html", mode="create", req=None, **catalogs
+                "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
             )
+
+        available_assistants = {
+            email.casefold(): email for email in split_email_addresses(manager.account_manager_assist_email)
+        }
+        selected_assistants = split_email_addresses(request.form.getlist("account_assist"))
+        if not selected_assistants or any(
+            email.casefold() not in available_assistants for email in selected_assistants
+        ):
+            flash("Selecione pelo menos um assistente comercial associado ao gestor de conta.", "danger")
+            return render_template(
+                "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
+            )
+        account_assist = "; ".join(available_assistants[email.casefold()] for email in selected_assistants)
 
         tech = selected_tech(request.form.get("account_it_id"))
         if not tech:
             flash("Não preencheu o campo Gestor IT Instalação.", "danger")
             return render_template(
-                "requests/form.html", mode="create", req=None, **catalogs
+                "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
             )
 
         required = {
@@ -473,7 +521,7 @@ def create_request():
             if not request.form.get(field, "").strip():
                 flash(message, "danger")
                 return render_template(
-                    "requests/form.html", mode="create", req=None, **catalogs
+                    "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
                 )
 
         selected_accounts = list(dict.fromkeys(
@@ -524,7 +572,7 @@ def create_request():
             gps_n_1=empty_to_none(request.form.get("gps_n_1", "")),
             account_manager=manager.account_manager,
             account_manager_email=manager.account_manager_email,
-            account_assist=manager.account_manager_assist_email,
+            account_assist=account_assist,
             account_dir_reg=manager.account_manager_dir_reg_email,
             printer_requested=installation_type.printer_type,
             printer_install_type=installation_type.installation_type,
@@ -557,7 +605,7 @@ def create_request():
             db.session.rollback()
             flash("Conta já instalada", "warning")
             return render_template(
-                "requests/form.html", mode="create", req=None, **catalogs
+                "requests/form.html", mode="create", req=None, form_data=request.form, **catalogs
             )
         except Exception:
             db.session.rollback()
@@ -697,16 +745,13 @@ def view_request(request_id):
                 return redirect(url_for("requests.view_request", request_id=req.id))
 
             if manager:
-                req.account_manager = manager.account_manager
-                req.account_manager_email = manager.account_manager_email
-                req.account_assist = manager.account_manager_assist_email
-                req.account_dir_reg = manager.account_manager_dir_reg_email
+                apply_account_manager(req, manager)
             if tech:
                 req.account_it = tech.tech_user_name
                 req.account_it_email = tech.tech_user_email
 
             new_status = request.form.get("status", req.status).strip()
-            if new_status:
+            if new_status and can_change_request_status(g.user, req):
                 set_request_status(req, new_status)
             printer_changed = bool(
                 installation_type
@@ -873,8 +918,63 @@ def view_request(request_id):
         return redirect(url_for("requests.view_request", request_id=req.id))
     return render_template(
         "requests/view.html", req=req, associated_accounts=associated_accounts,
-        associated_claims=associated_claims, **catalogs
+        associated_claims=associated_claims,
+        can_change_status=can_change_request_status(g.user, req),
+        status_locked=request_status_is_locked(req, g.user), **catalogs
     )
+
+
+@requests_bp.post("/requests/<int:request_id>/status")
+@login_required
+def update_request_status(request_id):
+    req = RegisterRequest.query.get_or_404(request_id)
+    if not can_change_request_status(g.user, req) or request_status_is_locked(req, g.user):
+        abort(403)
+
+    new_status = request.form.get("status", "").strip()
+    current_status = InstallStatus.query.filter_by(status=req.status).first()
+    active_statuses = {status.status for status in InstallStatus.query.filter_by(active=True).all()}
+    if new_status != req.status and new_status not in active_statuses:
+        flash("Selecione um status ativo.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
+    if new_status == req.status and not current_status:
+        flash("O status atual já não existe na lista de estados.", "danger")
+        return redirect(url_for("requests.view_request", request_id=req.id))
+
+    previous_status = req.status
+    set_request_status(req, new_status)
+    if req.status == STATUS_INSTALLED and previous_status != STATUS_INSTALLED:
+        req.install_date = date.today()
+    db.session.commit()
+
+    if previous_status != req.status and req.status in (STATUS_INSTALLED, STATUS_NOT_INSTALLED):
+        record_url = url_for("requests.view_request", request_id=req.id, _external=True)
+        status_body = (
+            f"O pedido de instalação foi atualizado para {req.status}.\n\n"
+            f"Conta: {req.account}\nCliente: {req.name}\n"
+            f"Morada: {', '.join(filter(None, [req.address1, req.address2, req.zip, req.city]))}\n"
+            f"Contacto: {req.contact}\nTelefone: {req.phn}\n"
+            f"Gestor de Conta: {req.account_manager}\nEmail do gestor: {req.account_manager_email}\n"
+            f"Assistente de conta: {req.account_assist}\nTécnico IT: {req.account_it}\n"
+            f"Impressora: {req.printer_requested}\nQuantidade: {req.printer_requested_qty}\n\n"
+            f"Abrir pedido:\n{record_url}"
+        )
+        try:
+            sent = send_mail(
+                [req.account_manager_email, req.account_assist],
+                f"Pedido JOLIE {req.status} - Conta {req.account}",
+                status_body,
+            )
+        except Exception:
+            current_app.logger.exception("Failed to send %s email for request %s", req.status, req.id)
+            sent = False
+        if sent:
+            flash(f"Email de {req.status} enviado ao gestor e assistente de conta.", "success")
+        else:
+            flash("Estado atualizado, mas o email não foi enviado.", "warning")
+    else:
+        flash("Estado atualizado.", "success")
+    return redirect(url_for("requests.view_request", request_id=req.id))
 
 
 @requests_bp.post("/requests/<int:request_id>/associated-accounts")
@@ -980,10 +1080,7 @@ def update_request_details(request_id):
         return redirect(url_for("requests.view_request", request_id=req.id))
 
     if manager:
-        req.account_manager = manager.account_manager
-        req.account_manager_email = manager.account_manager_email
-        req.account_assist = manager.account_manager_assist_email
-        req.account_dir_reg = manager.account_manager_dir_reg_email
+        apply_account_manager(req, manager)
     if tech:
         req.account_it = tech.tech_user_name
         req.account_it_email = tech.tech_user_email
@@ -1040,10 +1137,7 @@ def alter_request_printer(request_id):
         return redirect(url_for("requests.view_request", request_id=req.id))
 
     if manager:
-        req.account_manager = manager.account_manager
-        req.account_manager_email = manager.account_manager_email
-        req.account_assist = manager.account_manager_assist_email
-        req.account_dir_reg = manager.account_manager_dir_reg_email
+        apply_account_manager(req, manager)
     if tech:
         req.account_it = tech.tech_user_name
         req.account_it_email = tech.tech_user_email
@@ -1225,7 +1319,7 @@ def validate_printer(request_id):
 @login_required
 def request_printer_pickup(request_id):
     req = RegisterRequest.query.get_or_404(request_id)
-    if record_is_locked(req, g.user):
+    if record_is_locked(req, g.user) and req.status != STATUS_PRINTER_SENT:
         flash("Este pedido está bloqueado.", "danger")
         return redirect(url_for("requests.view_request", request_id=req.id))
     if not can_register(g.user):
@@ -1234,8 +1328,8 @@ def request_printer_pickup(request_id):
     if req.status in (STATUS_AWAITING_PRINTER_PICKUP, STATUS_PRINTER_COLLECTED):
         flash("A recolha já foi solicitada ou concluída.", "info")
         return redirect(url_for("requests.view_request", request_id=req.id))
-    if req.status != STATUS_INSTALLED:
-        flash("A recolha só pode ser solicitada para pedidos com estado INSTALADO.", "warning")
+    if req.status not in (STATUS_INSTALLED, STATUS_PRINTER_SENT):
+        flash("A recolha só pode ser solicitada para pedidos com estado INSTALADO ou IMPRESSORA ENVIADA.", "warning")
         return redirect(url_for("requests.view_request", request_id=req.id))
     if request.form.get("confirm") != "yes":
         flash("Recolha nao confirmada.", "info")

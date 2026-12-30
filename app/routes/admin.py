@@ -1,3 +1,4 @@
+import re
 import secrets
 import string
 from flask import Blueprint, current_app, render_template, request, redirect, url_for, flash
@@ -9,11 +10,23 @@ from app.models import (
     RegisterUser,
     AccountManager,
 )
-from app.services.mail import send_mail
+from app.services.mail import send_mail, split_email_addresses
 from app.services.session import admin_required, master_admin_required
 
 
 admin_bp = Blueprint("admin", __name__)
+
+
+def account_assist_emails_from_form():
+    addresses = split_email_addresses(
+        request.form.get("account_manager_assist_email", "")
+    )
+    if any(not re.fullmatch(r"[^@\s]+@[^@\s]+", address) for address in addresses):
+        return None, False
+    stored_value = "; ".join(address.lower() for address in addresses) or None
+    if stored_value and len(stored_value) > 255:
+        return None, False
+    return stored_value, True
 
 
 @admin_bp.route("/")
@@ -32,7 +45,7 @@ def dashboard():
             InstallationType.installation_type,
             InstallationType.printer_type,
         ).all(),
-        statuses=InstallStatus.query.order_by(InstallStatus.id).all(),
+        statuses=InstallStatus.query.order_by(InstallStatus.status.asc()).all(),
         techs=RegisterItTech.query.order_by(RegisterItTech.tech_user_name).all(),
         users=RegisterUser.query.order_by(RegisterUser.username).all(),
         account_managers=AccountManager.query.order_by(
@@ -249,7 +262,10 @@ def add_account_manager():
     dir_reg_email = request.form.get(
         "account_manager_dir_reg_email", ""
     ).strip().lower()
-    assist_email = request.form.get("account_manager_assist_email", "").strip().lower() or None
+    assist_email, assist_email_valid = account_assist_emails_from_form()
+    if not assist_email_valid:
+        flash("Indique emails de assistente válidos, separados por ponto e vírgula.", "danger")
+        return redirect(url_for("admin.dashboard"))
     active = request.form.get("active") == "on"
 
     if not manager_name:
@@ -295,7 +311,10 @@ def update_account_manager(manager_id):
     dir_reg_email = request.form.get(
         "account_manager_dir_reg_email", ""
     ).strip().lower()
-    assist_email = request.form.get("account_manager_assist_email", "").strip().lower() or None
+    assist_email, assist_email_valid = account_assist_emails_from_form()
+    if not assist_email_valid:
+        flash("Indique emails de assistente válidos, separados por ponto e vírgula.", "danger")
+        return redirect(url_for("admin.dashboard"))
 
     if not manager_name:
         flash("Preencha o nome do gestor.", "danger")

@@ -70,7 +70,7 @@
                         <div class="col-md-3"><input class="form-control" name="account_manager" placeholder="Nome do Gestor" required></div>
                         <div class="col-md-3"><input class="form-control" name="account_manager_email" placeholder="Email gestor" type="email" required></div>
                         <div class="col-md-3"><input class="form-control" name="account_manager_dir_reg_email" placeholder="Email direção regional" type="email" required></div>
-                        <div class="col-md-3"><input class="form-control" name="account_manager_assist_email" placeholder="Email assistente" type="email"></div>
+                        <div class="col-md-3"><input class="form-control" name="account_manager_assist_email" placeholder="Email assistente(s); separados por ;" type="text" inputmode="email" maxlength="255" title="Separe vários emails com ponto e vírgula"></div>
                         <div class="col-md-2"><div class="form-check"><input class="form-check-input" type="checkbox" name="active" id="new_manager_active" checked><label class="form-check-label" for="new_manager_active">Ativo</label></div></div>
                         <div class="col-md-1"><button class="btn btn-primary w-100" type="submit">+</button></div>
                     </div>
@@ -88,7 +88,7 @@
                         <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager" value="{{ m.account_manager }}" required></td>
                         <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager_email" value="{{ m.account_manager_email }}" type="email" required></td>
                         <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager_dir_reg_email" value="{{ m.account_manager_dir_reg_email }}" type="email" required></td>
-                        <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager_assist_email" value="{{ m.account_manager_assist_email or '' }}" type="email"></td>
+                        <td><input class="form-control form-control-sm" form="manager-update-{{ m.id }}" name="account_manager_assist_email" value="{{ m.account_manager_assist_email or '' }}" type="text" inputmode="email" maxlength="255" title="Separe vários emails com ponto e vírgula"></td>
                         <td><input class="form-check-input" form="manager-update-{{ m.id }}" type="checkbox" name="active" {% if m.active %}checked{% endif %}></td>
                         <td class="text-end">
                             <form id="manager-update-{{ m.id }}" method="post" action="{{ url_for('admin.update_account_manager', manager_id=m.id) }}" class="d-inline"></form>

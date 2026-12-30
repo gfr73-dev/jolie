@@ -2,7 +2,7 @@
 {% block title %}Pedido {{ req.account }}{% endblock %}
 {% block content %}
 {% set can_admin = g.user.is_admin or g.user.is_master_admin %}
-{% set record_locked = req.status in ['IMPRESSORA RECOLHIDA', 'NÃO INSTALADO'] and not g.user.is_master_admin %}
+{% set record_locked = req.status in ['IMPRESSORA RECOLHIDA', 'NÃO INSTALADO', 'IMPRESSORA ENVIADA'] and not g.user.is_master_admin %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h3 mb-0">Pedido {{ req.account }} - {{ req.name }}</h1>
   <a class="btn btn-outline-secondary" href="{{ url_for('requests.index') }}">Voltar</a>
@@ -127,6 +127,8 @@
               <span class="badge text-bg-danger">{{ req.status }}</span>
             {% elif req.status == 'NÃO INSTALADO' %}
               <span class="badge text-bg-danger">{{ req.status }}</span>
+            {% elif req.status == 'IMPRESSORA ENVIADA' %}
+              <span class="badge text-bg-primary">{{ req.status }}</span>
             {% else %}
               <span class="badge text-bg-secondary">{{ req.status }}</span>
             {% endif %}
@@ -195,11 +197,11 @@
       </div>
     </div>
     {% endif %}
-    {% if (req.status not in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA', 'NÃO INSTALADO'] and not record_locked and (g.user.is_can_register or can_admin)) or (can_admin and req.status in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA', 'NÃO INSTALADO']) %}
+    {% if (req.status in ['INSTALADO', 'IMPRESSORA ENVIADA'] and (g.user.is_can_register or can_admin)) or (can_admin and req.status in ['AGUARDA RECOLHA IMPRESSORA', 'IMPRESSORA RECOLHIDA', 'NÃO INSTALADO']) %}
     <div class="card shadow-sm mb-3">
       <div class="card-header fw-semibold">Ações do Pedido</div>
       <div class="card-body d-flex flex-wrap gap-2">
-        {% if req.status == 'INSTALADO' and not record_locked and (g.user.is_can_register or can_admin) %}
+        {% if req.status in ['INSTALADO', 'IMPRESSORA ENVIADA'] and (not record_locked or req.status == 'IMPRESSORA ENVIADA') and (g.user.is_can_register or can_admin) %}
         <form id="printerPickupForm" method="post" action="{{ url_for('requests.request_printer_pickup', request_id=req.id) }}">
           <input type="hidden" name="confirm" value="yes">
           <button class="btn btn-warning" type="button" data-bs-toggle="modal" data-bs-target="#confirmPickupModal">Recolher Impressora</button>
@@ -299,13 +301,31 @@
       <div class="card-body">
           <div class="mb-3">
             <label class="form-label">Status</label>
-            <select form="requestEditForm" class="form-select" name="status" {% if not can_admin or record_locked %}disabled{% endif %}>
+            {% set status_match = namespace(found=false) %}
+            {% for st in statuses %}{% if st.status == req.status %}{% set status_match.found = true %}{% endif %}{% endfor %}
+            {% if can_admin %}
+            <select form="requestEditForm" class="form-select" name="status" {% if not can_change_status or status_locked %}disabled{% endif %}>
+              {% if not status_match.found %}<option value="{{ req.status }}" selected>{{ req.status }} (estado atual, inativo)</option>{% endif %}
               {% for st in statuses %}
               <option value="{{ st.status }}" {% if req.status == st.status %}selected{% endif %}>{{ st.status }}</option>
               {% endfor %}
             </select>
-            {% if not can_admin or record_locked %}
-            <div class="form-text">Apenas administradores podem alterar o status.</div>
+            {% if not can_change_status or status_locked %}
+            <div class="form-text">{% if status_locked %}Este pedido está bloqueado para alterações de status.{% else %}O status pode ser alterado pelo administrador principal ou pelo técnico IT associado ao pedido.{% endif %}</div>
+            {% endif %}
+            {% elif can_change_status and not status_locked %}
+            <form method="post" action="{{ url_for('requests.update_request_status', request_id=req.id) }}" class="d-flex gap-2">
+              <select class="form-select" name="status" aria-label="Status do pedido">
+                {% if not status_match.found %}<option value="{{ req.status }}" selected>{{ req.status }} (estado atual, inativo)</option>{% endif %}
+                {% for st in statuses %}<option value="{{ st.status }}" {% if req.status == st.status %}selected{% endif %}>{{ st.status }}</option>{% endfor %}
+              </select>
+              <button class="btn btn-outline-primary flex-shrink-0" type="submit">Guardar estado</button>
+            </form>
+            {% else %}
+            <select class="form-select" disabled>
+              <option selected>{{ req.status }}</option>
+            </select>
+            <div class="form-text">O status pode ser alterado pelo administrador principal ou pelo técnico IT associado ao pedido.</div>
             {% endif %}
           </div>
 

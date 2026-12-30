@@ -1,4 +1,5 @@
 import logging
+import re
 import smtplib
 import time
 from html import escape
@@ -6,6 +7,29 @@ from email.message import EmailMessage
 from flask import current_app, g, has_request_context
 
 log = logging.getLogger(__name__)
+_EMAIL_SEPARATOR = re.compile(r"[;,]")
+
+
+def split_email_addresses(addresses):
+    """Expand address fields that contain one or more comma/semicolon-separated emails."""
+    if addresses is None:
+        return []
+    if isinstance(addresses, str):
+        values = [addresses]
+    else:
+        values = addresses
+    result = []
+    seen = set()
+    for value in values:
+        if not value:
+            continue
+        for address in _EMAIL_SEPARATOR.split(str(value)):
+            address = address.strip()
+            key = address.casefold()
+            if address and key not in seen:
+                seen.add(key)
+                result.append(address)
+    return result
 
 
 def _initiator_email():
@@ -41,12 +65,12 @@ class _DeadlineSMTP(smtplib.SMTP):
 
 
 def send_mail(to_addresses, subject, body, cc_addresses=None):
-    recipients = list(dict.fromkeys(addr for addr in to_addresses if addr))
-    cc_recipients = list(
-        dict.fromkeys(
-            addr for addr in (cc_addresses or []) if addr and addr not in recipients
-        )
-    )
+    recipients = split_email_addresses(to_addresses)
+    recipient_keys = {address.casefold() for address in recipients}
+    cc_recipients = [
+        address for address in split_email_addresses(cc_addresses)
+        if address.casefold() not in recipient_keys
+    ]
     if not recipients:
         log.info("Email skipped, no recipients. Subject=%s", subject)
         return False
