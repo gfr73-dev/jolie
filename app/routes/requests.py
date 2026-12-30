@@ -909,7 +909,7 @@ def view_request(request_id):
             if req.is_printer_validated == "validated":
                 send_mail(
                     [req.account_it_email],
-                    f"JOLIE: Impressora validada - Conta {req.account}",
+                    f"JOLIE: Impressora validada - Conta {req.account} - {req.name}",
                     "A impressora foi validada.\n\n"
                     f"Conta: {req.account}\nCliente: {req.name}\n"
                     f"Gestor de Conta: {req.account_manager_email}\n\nAbrir pedido:\n{record_url}",
@@ -918,7 +918,7 @@ def view_request(request_id):
             elif req.is_printer_validated == "not_validated":
                 send_mail(
                     [req.account_it_email, req.account_manager_email, req.account_assist],
-                    f"JOLIE: Impressora não validada - Conta {req.account}",
+                    f"JOLIE: Impressora não validada - Conta {req.account} - {req.name}",
                     "A impressora não foi validada.\n\n"
                     f"Conta: {req.account}\nCliente: {req.name}\n"
                     f"Gestor de Conta: {req.account_manager_email}\n\nAbrir pedido:\n{record_url}",
@@ -1283,7 +1283,7 @@ def validate_printer(request_id):
         try:
             email_sent = send_mail(
                 [req.account_it_email],
-                f"JOLIE: Impressora validada - Conta {req.account}",
+                f"JOLIE: Impressora validada - Conta {req.account} - {req.name}",
                 "A impressora foi validada.\n\n"
                 f"Conta: {req.account}\n"
                 f"Cliente: {req.name}\n"
@@ -1310,7 +1310,7 @@ def validate_printer(request_id):
         try:
             email_sent = send_mail(
                 [req.account_it_email, req.account_manager_email, req.account_assist],
-                f"JOLIE: Impressora NÃO validada - Conta {req.account}",
+                f"JOLIE: Impressora NÃO validada - Conta {req.account} - {req.name}",
                 "A impressora não foi validada.\n\n"
                 f"Conta: {req.account}\n"
                 f"Cliente: {req.name}\n"
